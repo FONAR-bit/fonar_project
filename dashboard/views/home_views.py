@@ -353,7 +353,7 @@ class DashboardHomeView(LoginRequiredMixin, StaffRequiredMixin, TemplateView):
             + totales.get("total_aportes_viaje", Decimal("0"))
             + totales.get("total_recaudo_actividad", Decimal("0"))
             + totales.get("admin_app_pagado", Decimal("0"))
-            + totales["intereses_ganados"]
+            + totales["intereses_pagados"]
             - totales["capital_pendiente"]
         )
 
