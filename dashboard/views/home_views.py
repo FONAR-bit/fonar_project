@@ -547,7 +547,6 @@ def entregar_fondo_pdf(request):
 
         # Sin panel blanco ni recuadro detrás del mensaje.
         pdf_canvas.setFillColor(verde)
- 규모
         pdf_canvas.setFont("Helvetica-Bold", 11)
 
         pdf_canvas.drawCentredString(
