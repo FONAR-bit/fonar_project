@@ -412,26 +412,155 @@ class DashboardHomeView(LoginRequiredMixin, StaffRequiredMixin, TemplateView):
 # 📄 Función para generar PDF de entrega de fondo
 # ================================================================
 def entregar_fondo_pdf(request):
-    año_actual = request.GET.get("year")
+    from xml.sax.saxutils import escape
+    from reportlab.lib.utils import ImageReader
+    from reportlab.lib.styles import ParagraphStyle
+
     try:
-        año_actual = int(año_actual)
+        año_actual = int(request.GET.get("year"))
     except (TypeError, ValueError):
         año_actual = timezone.now().year
 
-    hoy = timezone.now().date()
+    hoy = timezone.localdate()
 
     response = HttpResponse(content_type="application/pdf")
-    response["Content-Disposition"] = f'attachment; filename="entrega_fondo_{año_actual}.pdf"'
+    response["Content-Disposition"] = (
+        f'attachment; filename="entrega_fondo_{año_actual}.pdf"'
+    )
 
-    doc = SimpleDocTemplate(response, pagesize=A4)
-    elements = []
+    logo_path = os.path.join(
+        settings.BASE_DIR, "static", "images", "logo.png"
+    )
+    navidad_path = os.path.join(
+        settings.BASE_DIR, "static", "images", "navidad.png"
+    )
+
+    # Busca también en los archivos estáticos recopilados en Railway.
+    if settings.STATIC_ROOT:
+        if not os.path.exists(logo_path):
+            logo_path = os.path.join(
+                settings.STATIC_ROOT, "images", "logo.png"
+            )
+        if not os.path.exists(navidad_path):
+            navidad_path = os.path.join(
+                settings.STATIC_ROOT, "images", "navidad.png"
+            )
+
+    rojo = colors.HexColor("#981B24")
+    verde = colors.HexColor("#214D3B")
+    dorado = colors.HexColor("#B18A45")
+    crema = colors.HexColor("#FAF5EA")
+
+    doc = SimpleDocTemplate(
+        response,
+        pagesize=A4,
+        rightMargin=2.5 * cm,
+        leftMargin=2.5 * cm,
+        topMargin=3.5 * cm,
+        bottomMargin=5 * cm,
+    )
+
     styles = getSampleStyleSheet()
 
-    logo_path = os.path.join(settings.BASE_DIR, "static/images/logo.png")
+    titulo_style = ParagraphStyle(
+        "TituloEntrega",
+        parent=styles["Title"],
+        fontName="Helvetica-Bold",
+        fontSize=21,
+        leading=25,
+        alignment=1,
+        textColor=verde,
+        spaceAfter=8,
+    )
+
+    texto_style = ParagraphStyle(
+        "DatosEntrega",
+        parent=styles["Normal"],
+        fontSize=10,
+        leading=14,
+        textColor=colors.HexColor("#252525"),
+    )
+
+    subtitulo_style = ParagraphStyle(
+        "PeriodoEntrega",
+        parent=texto_style,
+        alignment=1,
+        textColor=rojo,
+        spaceAfter=18,
+    )
+
+    def moneda(valor):
+        return "$" + format(valor, ",.0f").replace(",", ".")
+
+    def decorar_pagina(pdf_canvas, documento):
+        ancho, alto = A4
+        pdf_canvas.saveState()
+
+        if os.path.exists(navidad_path):
+            pdf_canvas.drawImage(
+                navidad_path,
+                0,
+                0,
+                width=ancho,
+                height=alto,
+                mask="auto",
+            )
+        else:
+            # Decoración alternativa si la imagen aún no está subida.
+            pdf_canvas.setFillColor(crema)
+            pdf_canvas.rect(0, 0, ancho, alto, fill=1, stroke=0)
+            pdf_canvas.setStrokeColor(dorado)
+            pdf_canvas.setLineWidth(1.5)
+            pdf_canvas.rect(
+                0.6 * cm,
+                0.6 * cm,
+                ancho - 1.2 * cm,
+                alto - 1.2 * cm,
+            )
+
+        # Área clara para mantener legibles los datos.
+        pdf_canvas.setFillColor(colors.white)
+        pdf_canvas.roundRect(
+            2 * cm,
+            5 * cm,
+            ancho - 4 * cm,
+            alto - 8 * cm,
+            12,
+            fill=1,
+            stroke=0,
+        )
+
+        # Mensaje sobre una base clara, separado del contenido.
+        pdf_canvas.setFillColor(crema)
+        pdf_canvas.roundRect(
+            2.5 * cm,
+            3 * cm,
+            ancho - 5 * cm,
+            1.4 * cm,
+            8,
+            fill=1,
+            stroke=0,
+        )
+
+        pdf_canvas.setFillColor(verde)
+        pdf_canvas.setFont("Helvetica-Bold", 11)
+        pdf_canvas.drawCentredString(
+            ancho / 2,
+            3.85 * cm,
+            f"FONAR te desea un muy feliz año {año_actual}",
+        )
+        pdf_canvas.drawCentredString(
+            ancho / 2,
+            3.3 * cm,
+            f"y un muy próspero año {año_actual + 1}",
+        )
+
+        pdf_canvas.restoreState()
 
     total_aportes_general = (
         Aporte.objects.filter(fecha_aporte__year=año_actual)
-        .aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        .aggregate(total=Sum("monto"))["total"]
+        or Decimal("0")
     )
 
     total_intereses_general = (
@@ -439,30 +568,70 @@ def entregar_fondo_pdf(request):
             tipo="prestamo",
             cuota__fecha_vencimiento__year=año_actual,
             pago__validado=True,
-        ).aggregate(total=Sum("interes"))["total"] or Decimal("0")
+        ).aggregate(total=Sum("interes"))["total"]
+        or Decimal("0")
     )
 
     fecha_inicio_fondo = (
         Aporte.objects.filter(fecha_aporte__year=año_actual)
-        .aggregate(fecha=Min("fecha_aporte"))["fecha"] or hoy
+        .aggregate(fecha=Min("fecha_aporte"))["fecha"]
+        or hoy
     )
     dias_fondo = max((hoy - fecha_inicio_fondo).days, 1)
 
-    usuarios = Usuario.objects.filter(tipo_usuario="asociado")
+    # Mismo origen de los aportes del viaje que usa el dashboard.
+    aportes_viaje_qs = (
+        PagoAplicacion.objects.filter(
+            tipo="aporte_viaje",
+            pago__validado=True,
+            pago__fecha__year=año_actual,
+            pago__usuario__tipo_usuario="asociado",
+        )
+        .values("pago__usuario")
+        .annotate(total=Sum("monto_aplicado"))
+    )
+
+    aportes_viaje_map = {
+        fila["pago__usuario"]: fila["total"] or Decimal("0")
+        for fila in aportes_viaje_qs
+    }
+
+    elements = []
+    primera_hoja = True
+
+    usuarios = Usuario.objects.filter(
+        tipo_usuario="asociado"
+    ).order_by("first_name", "last_name", "pk")
 
     for usuario in usuarios:
-        total_aportes = (
-            Aporte.objects.filter(usuario=usuario, fecha_aporte__year=año_actual)
-            .aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        aportes = Aporte.objects.filter(
+            usuario=usuario,
+            fecha_aporte__year=año_actual,
+        ).aggregate(
+            total=Sum("monto"),
+            primera_fecha=Min("fecha_aporte"),
         )
-        primer_aporte = (
-            Aporte.objects.filter(usuario=usuario, fecha_aporte__year=año_actual)
-            .aggregate(fecha=Min("fecha_aporte"))["fecha"]
+
+        total_aportes = aportes["total"] or Decimal("0")
+        primer_aporte = aportes["primera_fecha"]
+        total_viaje = aportes_viaje_map.get(
+            usuario.pk, Decimal("0")
         )
-        dias_vinculacion = (hoy - primer_aporte).days if primer_aporte else 0
+
+        if total_aportes <= 0 and total_viaje <= 0:
+            continue
+
+        dias_vinculacion = (
+            (hoy - primer_aporte).days if primer_aporte else 0
+        )
 
         intereses_ganados = Decimal("0")
-        if total_aportes > 0 and total_intereses_general > 0 and primer_aporte:
+        if (
+            total_aportes > 0
+            and total_aportes_general > 0
+            and total_intereses_general > 0
+            and primer_aporte
+        ):
             intereses_ganados = (
                 total_intereses_general
                 * (total_aportes / total_aportes_general)
@@ -471,55 +640,137 @@ def entregar_fondo_pdf(request):
 
         pago_admin = intereses_ganados * Decimal("0.10")
         intereses_neto = intereses_ganados - pago_admin
-        total_pagar = total_aportes + intereses_neto
 
-        if total_aportes > 0:
-            if os.path.exists(logo_path):
-                logo = Image(logo_path, width=200, height=100)
-                logo.hAlign = "CENTER"
-                elements.append(logo)
-                elements.append(Spacer(1, 20))
+        subtotal = total_aportes + intereses_neto
+        total_entregar = subtotal + total_viaje
 
-            titulo = Paragraph("<para align='center'><b><font size=16>Entrega de Fondo</font></b></para>", styles["Normal"])
-            elements.append(titulo)
-            elements.append(Spacer(1, 20))
-
-            datos_socio = [
-                ["Socio", f"{usuario.first_name} {usuario.last_name}"],
-                ["Correo", usuario.email or "-"],
-                ["Fecha", hoy.strftime("%d/%m/%Y")],
-            ]
-            tabla_socio = Table(datos_socio, colWidths=[100, 350])
-            tabla_socio.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (0, -1), colors.lightgrey),
-                ("TEXTCOLOR", (0, 0), (-1, -1), colors.black),
-                ("ALIGN", (0, 0), (-1, -1), "LEFT"),
-                ("FONTNAME", (0, 0), (-1, -1), "Helvetica"),
-                ("FONTSIZE", (0, 0), (-1, -1), 10),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-            ]))
-            elements.append(tabla_socio)
-            elements.append(Spacer(1, 20))
-
-            datos_totales = [
-                ["Concepto", "Valor"],
-                ["Total Aportes", f"${total_aportes:,.0f}".replace(",", ".")],
-                ["Intereses a Pagar", f"${intereses_neto:,.0f}".replace(",", ".")],
-                ["Total a Pagar", f"${total_pagar:,.0f}".replace(",", ".")],
-            ]
-            tabla_totales = Table(datos_totales, colWidths=[200, 200])
-            tabla_totales.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, 0), colors.black),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("ALIGN", (0, 0), (-1, 0), "CENTER"),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, 0), 12),
-                ("ALIGN", (1, 1), (1, -2), "RIGHT"),
-                ("FONTNAME", (0, 1), (-1, -2), "Helvetica"),
-                ("FONTSIZE", (0, 1), (-1, -2), 11),
-                ("BACKGROUND", (0, -1), (-1, -1), colors.black),
-            ]))
-            elements.append(tabla_totales)
+        if not primera_hoja:
             elements.append(PageBreak())
-    doc.build(elements)
+        primera_hoja = False
+
+        if os.path.exists(logo_path):
+            ancho_logo, alto_logo = ImageReader(
+                logo_path
+            ).getSize()
+
+            escala = min(
+                (9 * cm) / ancho_logo,
+                (3 * cm) / alto_logo,
+            )
+
+            logo = Image(
+                logo_path,
+                width=ancho_logo * escala,
+                height=alto_logo * escala,
+            )
+            logo.hAlign = "CENTER"
+            elements.append(logo)
+            elements.append(Spacer(1, 0.4 * cm))
+
+        elements.append(
+            Paragraph("Entrega de Fondo", titulo_style)
+        )
+        elements.append(
+            Paragraph(
+                f"Resumen de ahorro · {año_actual}",
+                subtitulo_style,
+            )
+        )
+
+        nombre = (
+            f"{usuario.first_name} {usuario.last_name}".strip()
+            or usuario.get_username()
+        )
+
+        datos = [
+            [
+                Paragraph("<b>Socio</b>", texto_style),
+                Paragraph(escape(nombre), texto_style),
+            ],
+            [
+                Paragraph("<b>Correo</b>", texto_style),
+                Paragraph(
+                    escape(usuario.email or "-"), texto_style
+                ),
+            ],
+            [
+                Paragraph("<b>Fecha</b>", texto_style),
+                Paragraph(hoy.strftime("%d/%m/%Y"), texto_style),
+            ],
+        ]
+
+        tabla_datos = Table(
+            datos,
+            colWidths=[2.4 * cm, doc.width - 2.4 * cm],
+        )
+        tabla_datos.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (0, -1), crema),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 9),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ]))
+
+        elements.append(tabla_datos)
+        elements.append(Spacer(1, 0.7 * cm))
+
+        filas = [
+            ["Concepto", "Valor"],
+            ["Total aportes", moneda(total_aportes)],
+            ["Intereses a pagar", moneda(intereses_neto)],
+            ["Subtotal aportes + intereses", moneda(subtotal)],
+            ["Aportes del viaje", moneda(total_viaje)],
+            ["TOTAL A ENTREGAR", moneda(total_entregar)],
+        ]
+
+        tabla = Table(
+            filas,
+            colWidths=[doc.width * 0.68, doc.width * 0.32],
+        )
+
+        tabla.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), verde),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, 0), 11),
+
+            ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+            ("FONTSIZE", (0, 1), (-1, -1), 10),
+            ("BACKGROUND", (0, 1), (-1, -1), colors.white),
+            ("TEXTCOLOR", (0, 1), (-1, -1), colors.black),
+            ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+
+            ("LEFTPADDING", (0, 0), (-1, -1), 10),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 12),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
+
+            ("BACKGROUND", (0, 3), (-1, 3), crema),
+            ("FONTNAME", (0, 3), (-1, 3), "Helvetica-Bold"),
+            ("LINEABOVE", (0, 3), (-1, 3), 0.8, dorado),
+
+            ("BACKGROUND", (0, -1), (-1, -1), rojo),
+            ("TEXTCOLOR", (0, -1), (-1, -1), colors.white),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("FONTSIZE", (0, -1), (-1, -1), 11),
+        ]))
+
+        elements.append(tabla)
+
+    if primera_hoja:
+        elements.append(
+            Paragraph(
+                f"No hay aportes ni aportes del viaje "
+                f"para entregar en {año_actual}.",
+                texto_style,
+            )
+        )
+
+    doc.build(
+        elements,
+        onFirstPage=decorar_pagina,
+        onLaterPages=decorar_pagina,
+    )
     return response
