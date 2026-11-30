@@ -413,6 +413,8 @@ class DashboardHomeView(LoginRequiredMixin, StaffRequiredMixin, TemplateView):
 # ================================================================
 def entregar_fondo_pdf(request):
     from xml.sax.saxutils import escape
+
+    from django.contrib.staticfiles import finders
     from reportlab.lib.utils import ImageReader
     from reportlab.lib.styles import ParagraphStyle
 
@@ -428,28 +430,48 @@ def entregar_fondo_pdf(request):
         f'attachment; filename="entrega_fondo_{año_actual}.pdf"'
     )
 
-    logo_path = os.path.join(
-        settings.BASE_DIR, "static", "images", "logo.png"
-    )
-    navidad_path = os.path.join(
-        settings.BASE_DIR, "static", "images", "navidad.png"
-    )
+    # ============================================================
+    # Localización de imágenes
+    # ============================================================
+    def buscar_imagen(nombre):
+        ruta_relativa = f"images/{nombre}"
 
-    # Busca también en los archivos estáticos recopilados en Railway.
-    if settings.STATIC_ROOT:
-        if not os.path.exists(logo_path):
-            logo_path = os.path.join(
-                settings.STATIC_ROOT, "images", "logo.png"
-            )
-        if not os.path.exists(navidad_path):
-            navidad_path = os.path.join(
-                settings.STATIC_ROOT, "images", "navidad.png"
-            )
+        # Carpetas de archivos estáticos configuradas en Django.
+        encontrada = finders.find(ruta_relativa)
+        if encontrada and os.path.isfile(encontrada):
+            return encontrada
 
+        # Carpeta static del proyecto.
+        ruta = os.path.join(
+            settings.BASE_DIR,
+            "static",
+            "images",
+            nombre,
+        )
+        if os.path.isfile(ruta):
+            return ruta
+
+        # Archivos recopilados por collectstatic.
+        if settings.STATIC_ROOT:
+            ruta = os.path.join(
+                settings.STATIC_ROOT,
+                "images",
+                nombre,
+            )
+            if os.path.isfile(ruta):
+                return ruta
+
+        return None
+
+    logo_path = buscar_imagen("logo.png")
+    navidad_path = buscar_imagen("navidad.png")
+
+    # ============================================================
+    # Colores y documento
+    # ============================================================
     rojo = colors.HexColor("#981B24")
     verde = colors.HexColor("#214D3B")
     dorado = colors.HexColor("#B18A45")
-    crema = colors.HexColor("#FAF5EA")
 
     doc = SimpleDocTemplate(
         response,
@@ -476,6 +498,7 @@ def entregar_fondo_pdf(request):
     texto_style = ParagraphStyle(
         "DatosEntrega",
         parent=styles["Normal"],
+        fontName="Helvetica",
         fontSize=10,
         leading=14,
         textColor=colors.HexColor("#252525"),
@@ -492,63 +515,47 @@ def entregar_fondo_pdf(request):
     def moneda(valor):
         return "$" + format(valor, ",.0f").replace(",", ".")
 
+    # ============================================================
+    # Fondo navideño y mensaje inferior
+    # ============================================================
     def decorar_pagina(pdf_canvas, documento):
         ancho, alto = A4
+
         pdf_canvas.saveState()
 
-        if os.path.exists(navidad_path):
+        if navidad_path:
+            imagen = ImageReader(navidad_path)
+            ancho_img, alto_img = imagen.getSize()
+
+            # Cubre toda la hoja sin deformar la imagen.
+            escala = max(
+                ancho / ancho_img,
+                alto / alto_img,
+            )
+
+            ancho_final = ancho_img * escala
+            alto_final = alto_img * escala
+
             pdf_canvas.drawImage(
-                navidad_path,
-                0,
-                0,
-                width=ancho,
-                height=alto,
+                imagen,
+                (ancho - ancho_final) / 2,
+                (alto - alto_final) / 2,
+                width=ancho_final,
+                height=alto_final,
                 mask="auto",
             )
-        else:
-            # Decoración alternativa si la imagen aún no está subida.
-            pdf_canvas.setFillColor(crema)
-            pdf_canvas.rect(0, 0, ancho, alto, fill=1, stroke=0)
-            pdf_canvas.setStrokeColor(dorado)
-            pdf_canvas.setLineWidth(1.5)
-            pdf_canvas.rect(
-                0.6 * cm,
-                0.6 * cm,
-                ancho - 1.2 * cm,
-                alto - 1.2 * cm,
-            )
 
-        # Área clara para mantener legibles los datos.
-        pdf_canvas.setFillColor(colors.white)
-        pdf_canvas.roundRect(
-            2 * cm,
-            5 * cm,
-            ancho - 4 * cm,
-            alto - 8 * cm,
-            12,
-            fill=1,
-            stroke=0,
-        )
-
-        # Mensaje sobre una base clara, separado del contenido.
-        pdf_canvas.setFillColor(crema)
-        pdf_canvas.roundRect(
-            2.5 * cm,
-            3 * cm,
-            ancho - 5 * cm,
-            1.4 * cm,
-            8,
-            fill=1,
-            stroke=0,
-        )
-
+        # Sin panel blanco ni recuadro detrás del mensaje.
         pdf_canvas.setFillColor(verde)
+ 규모
         pdf_canvas.setFont("Helvetica-Bold", 11)
+
         pdf_canvas.drawCentredString(
             ancho / 2,
             3.85 * cm,
             f"FONAR te desea un muy feliz año {año_actual}",
         )
+
         pdf_canvas.drawCentredString(
             ancho / 2,
             3.3 * cm,
@@ -557,9 +564,13 @@ def entregar_fondo_pdf(request):
 
         pdf_canvas.restoreState()
 
+    # ============================================================
+    # Cálculos generales: misma fórmula del dashboard
+    # ============================================================
     total_aportes_general = (
-        Aporte.objects.filter(fecha_aporte__year=año_actual)
-        .aggregate(total=Sum("monto"))["total"]
+        Aporte.objects.filter(
+            fecha_aporte__year=año_actual
+        ).aggregate(total=Sum("monto"))["total"]
         or Decimal("0")
     )
 
@@ -573,13 +584,20 @@ def entregar_fondo_pdf(request):
     )
 
     fecha_inicio_fondo = (
-        Aporte.objects.filter(fecha_aporte__year=año_actual)
-        .aggregate(fecha=Min("fecha_aporte"))["fecha"]
+        Aporte.objects.filter(
+            fecha_aporte__year=año_actual
+        ).aggregate(fecha=Min("fecha_aporte"))["fecha"]
         or hoy
     )
-    dias_fondo = max((hoy - fecha_inicio_fondo).days, 1)
 
-    # Mismo origen de los aportes del viaje que usa el dashboard.
+    dias_fondo = max(
+        (hoy - fecha_inicio_fondo).days,
+        1,
+    )
+
+    # ============================================================
+    # Aportes del viaje por asociado
+    # ============================================================
     aportes_viaje_qs = (
         PagoAplicacion.objects.filter(
             tipo="aporte_viaje",
@@ -592,16 +610,25 @@ def entregar_fondo_pdf(request):
     )
 
     aportes_viaje_map = {
-        fila["pago__usuario"]: fila["total"] or Decimal("0")
+        fila["pago__usuario"]: (
+            fila["total"] or Decimal("0")
+        )
         for fila in aportes_viaje_qs
     }
 
+    # ============================================================
+    # Una hoja por asociado
+    # ============================================================
     elements = []
     primera_hoja = True
 
     usuarios = Usuario.objects.filter(
         tipo_usuario="asociado"
-    ).order_by("first_name", "last_name", "pk")
+    ).order_by(
+        "first_name",
+        "last_name",
+        "pk",
+    )
 
     for usuario in usuarios:
         aportes = Aporte.objects.filter(
@@ -612,20 +639,27 @@ def entregar_fondo_pdf(request):
             primera_fecha=Min("fecha_aporte"),
         )
 
-        total_aportes = aportes["total"] or Decimal("0")
+        total_aportes = (
+            aportes["total"] or Decimal("0")
+        )
         primer_aporte = aportes["primera_fecha"]
+
         total_viaje = aportes_viaje_map.get(
-            usuario.pk, Decimal("0")
+            usuario.pk,
+            Decimal("0"),
         )
 
         if total_aportes <= 0 and total_viaje <= 0:
             continue
 
         dias_vinculacion = (
-            (hoy - primer_aporte).days if primer_aporte else 0
+            (hoy - primer_aporte).days
+            if primer_aporte
+            else 0
         )
 
         intereses_ganados = Decimal("0")
+
         if (
             total_aportes > 0
             and total_aportes_general > 0
@@ -635,41 +669,62 @@ def entregar_fondo_pdf(request):
             intereses_ganados = (
                 total_intereses_general
                 * (total_aportes / total_aportes_general)
-                * (Decimal(dias_vinculacion) / Decimal(dias_fondo))
+                * (
+                    Decimal(dias_vinculacion)
+                    / Decimal(dias_fondo)
+                )
             )
 
-        pago_admin = intereses_ganados * Decimal("0.10")
-        intereses_neto = intereses_ganados - pago_admin
+        # Conserva el descuento de administración del 10 %.
+        pago_admin = (
+            intereses_ganados * Decimal("0.10")
+        )
+        intereses_neto = (
+            intereses_ganados - pago_admin
+        )
 
         subtotal = total_aportes + intereses_neto
         total_entregar = subtotal + total_viaje
 
+        # Salto solo entre asociados, sin página vacía al final.
         if not primera_hoja:
             elements.append(PageBreak())
+
         primera_hoja = False
 
-        if os.path.exists(logo_path):
+        # ========================================================
+        # Logo
+        # ========================================================
+        if logo_path:
             ancho_logo, alto_logo = ImageReader(
                 logo_path
             ).getSize()
 
-            escala = min(
+            escala_logo = min(
                 (9 * cm) / ancho_logo,
                 (3 * cm) / alto_logo,
             )
 
             logo = Image(
                 logo_path,
-                width=ancho_logo * escala,
-                height=alto_logo * escala,
+                width=ancho_logo * escala_logo,
+                height=alto_logo * escala_logo,
             )
+
             logo.hAlign = "CENTER"
+
             elements.append(logo)
-            elements.append(Spacer(1, 0.4 * cm))
+            elements.append(
+                Spacer(1, 0.4 * cm)
+            )
 
         elements.append(
-            Paragraph("Entrega de Fondo", titulo_style)
+            Paragraph(
+                "Entrega de Fondo",
+                titulo_style,
+            )
         )
+
         elements.append(
             Paragraph(
                 f"Resumen de ahorro · {año_actual}",
@@ -677,85 +732,259 @@ def entregar_fondo_pdf(request):
             )
         )
 
+        # ========================================================
+        # Datos del asociado, sin fondos de color
+        # ========================================================
         nombre = (
-            f"{usuario.first_name} {usuario.last_name}".strip()
-            or usuario.get_username()
-        )
+            f"{usuario.first_name} "
+            f"{usuario.last_name}"
+        ).strip() or usuario.get_username()
 
         datos = [
             [
-                Paragraph("<b>Socio</b>", texto_style),
-                Paragraph(escape(nombre), texto_style),
-            ],
-            [
-                Paragraph("<b>Correo</b>", texto_style),
                 Paragraph(
-                    escape(usuario.email or "-"), texto_style
+                    "<b>Socio</b>",
+                    texto_style,
+                ),
+                Paragraph(
+                    escape(nombre),
+                    texto_style,
                 ),
             ],
             [
-                Paragraph("<b>Fecha</b>", texto_style),
-                Paragraph(hoy.strftime("%d/%m/%Y"), texto_style),
+                Paragraph(
+                    "<b>Correo</b>",
+                    texto_style,
+                ),
+                Paragraph(
+                    escape(usuario.email or "-"),
+                    texto_style,
+                ),
+            ],
+            [
+                Paragraph(
+                    "<b>Fecha</b>",
+                    texto_style,
+                ),
+                Paragraph(
+                    hoy.strftime("%d/%m/%Y"),
+                    texto_style,
+                ),
             ],
         ]
 
         tabla_datos = Table(
             datos,
-            colWidths=[2.4 * cm, doc.width - 2.4 * cm],
+            colWidths=[
+                2.4 * cm,
+                doc.width - 2.4 * cm,
+            ],
         )
-        tabla_datos.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (0, -1), crema),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 9),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 9),
-            ("TOPPADDING", (0, 0), (-1, -1), 8),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-        ]))
+
+        tabla_datos.setStyle(
+            TableStyle([
+                (
+                    "VALIGN",
+                    (0, 0),
+                    (-1, -1),
+                    "TOP",
+                ),
+                (
+                    "LEFTPADDING",
+                    (0, 0),
+                    (-1, -1),
+                    9,
+                ),
+                (
+                    "RIGHTPADDING",
+                    (0, 0),
+                    (-1, -1),
+                    9,
+                ),
+                (
+                    "TOPPADDING",
+                    (0, 0),
+                    (-1, -1),
+                    8,
+                ),
+                (
+                    "BOTTOMPADDING",
+                    (0, 0),
+                    (-1, -1),
+                    8,
+                ),
+            ])
+        )
 
         elements.append(tabla_datos)
-        elements.append(Spacer(1, 0.7 * cm))
+        elements.append(
+            Spacer(1, 0.7 * cm)
+        )
 
+        # ========================================================
+        # Resumen económico
+        # ========================================================
         filas = [
-            ["Concepto", "Valor"],
-            ["Total aportes", moneda(total_aportes)],
-            ["Intereses a pagar", moneda(intereses_neto)],
-            ["Subtotal aportes + intereses", moneda(subtotal)],
-            ["Aportes del viaje", moneda(total_viaje)],
-            ["TOTAL A ENTREGAR", moneda(total_entregar)],
+            [
+                "Concepto",
+                "Valor",
+            ],
+            [
+                "Total aportes",
+                moneda(total_aportes),
+            ],
+            [
+                "Intereses a pagar",
+                moneda(intereses_neto),
+            ],
+            [
+                "Subtotal aportes + intereses",
+                moneda(subtotal),
+            ],
+            [
+                "Aportes del viaje",
+                moneda(total_viaje),
+            ],
+            [
+                "TOTAL A ENTREGAR",
+                moneda(total_entregar),
+            ],
         ]
 
         tabla = Table(
             filas,
-            colWidths=[doc.width * 0.68, doc.width * 0.32],
+            colWidths=[
+                doc.width * 0.68,
+                doc.width * 0.32,
+            ],
         )
 
-        tabla.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), verde),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, 0), 11),
+        tabla.setStyle(
+            TableStyle([
+                # Tipografía general.
+                (
+                    "FONTNAME",
+                    (0, 0),
+                    (-1, -1),
+                    "Helvetica",
+                ),
+                (
+                    "FONTSIZE",
+                    (0, 0),
+                    (-1, -1),
+                    10,
+                ),
+                (
+                    "TEXTCOLOR",
+                    (0, 0),
+                    (-1, -1),
+                    colors.black,
+                ),
+                (
+                    "VALIGN",
+                    (0, 0),
+                    (-1, -1),
+                    "MIDDLE",
+                ),
+                (
+                    "ALIGN",
+                    (1, 0),
+                    (1, -1),
+                    "RIGHT",
+                ),
+                (
+                    "LEFTPADDING",
+                    (0, 0),
+                    (-1, -1),
+                    10,
+                ),
+                (
+                    "RIGHTPADDING",
+                    (0, 0),
+                    (-1, -1),
+                    10,
+                ),
+                (
+                    "TOPPADDING",
+                    (0, 0),
+                    (-1, -1),
+                    12,
+                ),
+                (
+                    "BOTTOMPADDING",
+                    (0, 0),
+                    (-1, -1),
+                    12,
+                ),
 
-            ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
-            ("FONTSIZE", (0, 1), (-1, -1), 10),
-            ("BACKGROUND", (0, 1), (-1, -1), colors.white),
-            ("TEXTCOLOR", (0, 1), (-1, -1), colors.black),
-            ("ALIGN", (1, 0), (1, -1), "RIGHT"),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                # Encabezado verde.
+                (
+                    "BACKGROUND",
+                    (0, 0),
+                    (-1, 0),
+                    verde,
+                ),
+                (
+                    "TEXTCOLOR",
+                    (0, 0),
+                    (-1, 0),
+                    colors.white,
+                ),
+                (
+                    "FONTNAME",
+                    (0, 0),
+                    (-1, 0),
+                    "Helvetica-Bold",
+                ),
+                (
+                    "FONTSIZE",
+                    (0, 0),
+                    (-1, 0),
+                    11,
+                ),
 
-            ("LEFTPADDING", (0, 0), (-1, -1), 10),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-            ("TOPPADDING", (0, 0), (-1, -1), 12),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
+                # Subtotal transparente, con línea dorada.
+                (
+                    "FONTNAME",
+                    (0, 3),
+                    (-1, 3),
+                    "Helvetica-Bold",
+                ),
+                (
+                    "LINEABOVE",
+                    (0, 3),
+                    (-1, 3),
+                    0.8,
+                    dorado,
+                ),
 
-            ("BACKGROUND", (0, 3), (-1, 3), crema),
-            ("FONTNAME", (0, 3), (-1, 3), "Helvetica-Bold"),
-            ("LINEABOVE", (0, 3), (-1, 3), 0.8, dorado),
-
-            ("BACKGROUND", (0, -1), (-1, -1), rojo),
-            ("TEXTCOLOR", (0, -1), (-1, -1), colors.white),
-            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
-            ("FONTSIZE", (0, -1), (-1, -1), 11),
-        ]))
+                # Total final rojo.
+                (
+                    "BACKGROUND",
+                    (0, -1),
+                    (-1, -1),
+                    rojo,
+                ),
+                (
+                    "TEXTCOLOR",
+                    (0, -1),
+                    (-1, -1),
+                    colors.white,
+                ),
+                (
+                    "FONTNAME",
+                    (0, -1),
+                    (-1, -1),
+                    "Helvetica-Bold",
+                ),
+                (
+                    "FONTSIZE",
+                    (0, -1),
+                    (-1, -1),
+                    11,
+                ),
+            ])
+        )
 
         elements.append(tabla)
 
@@ -773,4 +1002,5 @@ def entregar_fondo_pdf(request):
         onFirstPage=decorar_pagina,
         onLaterPages=decorar_pagina,
     )
+
     return response
