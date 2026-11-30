@@ -521,3 +521,5 @@ def entregar_fondo_pdf(request):
             ]))
             elements.append(tabla_totales)
             elements.append(PageBreak())
+    doc.build(elements)
+    return response
