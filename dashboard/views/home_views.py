@@ -413,6 +413,8 @@ class DashboardHomeView(LoginRequiredMixin, StaffRequiredMixin, TemplateView):
 # ================================================================
 def entregar_fondo_pdf(request):
     from xml.sax.saxutils import escape
+    from reportlab.lib.pagesizes import letter
+    from reportlab.platypus import KeepInFrame
 
     from django.contrib.staticfiles import finders
     from reportlab.lib.utils import ImageReader
@@ -475,11 +477,11 @@ def entregar_fondo_pdf(request):
 
     doc = SimpleDocTemplate(
         response,
-        pagesize=A4,
-        rightMargin=2.5 * cm,
-        leftMargin=2.5 * cm,
-        topMargin=3.5 * cm,
-        bottomMargin=5 * cm,
+        pagesize=letter,
+        rightMargin=4.4 * cm,
+        leftMargin=4.4 * cm,
+        topMargin=7.6 * cm,
+        bottomMargin=8.0 * cm,
     )
 
     styles = getSampleStyleSheet()
@@ -488,11 +490,11 @@ def entregar_fondo_pdf(request):
         "TituloEntrega",
         parent=styles["Title"],
         fontName="Helvetica-Bold",
-        fontSize=21,
-        leading=25,
+        fontSize=18,
+        leading=22,
         alignment=1,
         textColor=verde,
-        spaceAfter=8,
+        spaceAfter=5,
     )
 
     texto_style = ParagraphStyle(
@@ -509,7 +511,7 @@ def entregar_fondo_pdf(request):
         parent=texto_style,
         alignment=1,
         textColor=rojo,
-        spaceAfter=18,
+        spaceAfter=9,
     )
 
     def moneda(valor):
@@ -519,16 +521,20 @@ def entregar_fondo_pdf(request):
     # Fondo navideño y mensaje inferior
     # ============================================================
     def decorar_pagina(pdf_canvas, documento):
-        ancho, alto = A4
+        ancho, alto = letter
 
         pdf_canvas.saveState()
+
+        # Color de la hoja; no hay panel detrás de los datos.
+        pdf_canvas.setFillColor(colors.HexColor("#FAF7F0"))
+        pdf_canvas.rect(0, 0, ancho, alto, fill=1, stroke=0)
 
         if navidad_path:
             imagen = ImageReader(navidad_path)
             ancho_img, alto_img = imagen.getSize()
 
-            # Cubre toda la hoja sin deformar la imagen.
-            escala = max(
+            # Encaja la imagen completa en carta, sin deformarla ni recortar adornos.
+            escala = min(
                 ancho / ancho_img,
                 alto / alto_img,
             )
@@ -547,17 +553,17 @@ def entregar_fondo_pdf(request):
 
         # Sin panel blanco ni recuadro detrás del mensaje.
         pdf_canvas.setFillColor(verde)
-        pdf_canvas.setFont("Helvetica-Bold", 11)
+        pdf_canvas.setFont("Helvetica-Bold", 10)
 
         pdf_canvas.drawCentredString(
             ancho / 2,
-            3.85 * cm,
+            7.7 * cm,
             f"FONAR te desea un muy feliz año {año_actual}",
         )
 
         pdf_canvas.drawCentredString(
             ancho / 2,
-            3.3 * cm,
+            7.15 * cm,
             f"y un muy próspero año {año_actual + 1}",
         )
 
@@ -620,6 +626,7 @@ def entregar_fondo_pdf(request):
     # ============================================================
     elements = []
     primera_hoja = True
+    contenido_hoja = []
 
     usuarios = Usuario.objects.filter(
         tipo_usuario="asociado"
@@ -687,7 +694,10 @@ def entregar_fondo_pdf(request):
 
         # Salto solo entre asociados, sin página vacía al final.
         if not primera_hoja:
+            elements.append(KeepInFrame(doc.width, doc.height - 14, contenido_hoja, mode="shrink", hAlign="CENTER", vAlign="TOP"))
             elements.append(PageBreak())
+
+        contenido_hoja = []
 
         primera_hoja = False
 
@@ -700,8 +710,8 @@ def entregar_fondo_pdf(request):
             ).getSize()
 
             escala_logo = min(
-                (9 * cm) / ancho_logo,
-                (3 * cm) / alto_logo,
+                (7 * cm) / ancho_logo,
+                (1.5 * cm) / alto_logo,
             )
 
             logo = Image(
@@ -712,19 +722,19 @@ def entregar_fondo_pdf(request):
 
             logo.hAlign = "CENTER"
 
-            elements.append(logo)
-            elements.append(
-                Spacer(1, 0.4 * cm)
+            contenido_hoja.append(logo)
+            contenido_hoja.append(
+                Spacer(1, 0.15 * cm)
             )
 
-        elements.append(
+        contenido_hoja.append(
             Paragraph(
                 "Entrega de Fondo",
                 titulo_style,
             )
         )
 
-        elements.append(
+        contenido_hoja.append(
             Paragraph(
                 f"Resumen de ahorro · {año_actual}",
                 subtitulo_style,
@@ -775,8 +785,8 @@ def entregar_fondo_pdf(request):
         tabla_datos = Table(
             datos,
             colWidths=[
-                2.4 * cm,
-                doc.width - 2.4 * cm,
+                2.5 * cm,
+                doc.width - 2.5 * cm,
             ],
         )
 
@@ -804,20 +814,20 @@ def entregar_fondo_pdf(request):
                     "TOPPADDING",
                     (0, 0),
                     (-1, -1),
-                    8,
+                    4,
                 ),
                 (
                     "BOTTOMPADDING",
                     (0, 0),
                     (-1, -1),
-                    8,
+                    4,
                 ),
             ])
         )
 
-        elements.append(tabla_datos)
-        elements.append(
-            Spacer(1, 0.7 * cm)
+        contenido_hoja.append(tabla_datos)
+        contenido_hoja.append(
+            Spacer(1, 0.35 * cm)
         )
 
         # ========================================================
@@ -907,13 +917,13 @@ def entregar_fondo_pdf(request):
                     "TOPPADDING",
                     (0, 0),
                     (-1, -1),
-                    12,
+                    7,
                 ),
                 (
                     "BOTTOMPADDING",
                     (0, 0),
                     (-1, -1),
-                    12,
+                    7,
                 ),
 
                 # Encabezado verde.
@@ -985,7 +995,7 @@ def entregar_fondo_pdf(request):
             ])
         )
 
-        elements.append(tabla)
+        contenido_hoja.append(tabla)
 
     if primera_hoja:
         elements.append(
@@ -995,6 +1005,9 @@ def entregar_fondo_pdf(request):
                 texto_style,
             )
         )
+
+    if not primera_hoja:
+        elements.append(KeepInFrame(doc.width, doc.height - 14, contenido_hoja, mode="shrink", hAlign="CENTER", vAlign="TOP"))
 
     doc.build(
         elements,
