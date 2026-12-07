@@ -1,0 +1,9 @@
+{% extends 'fonar/base.html' %}
+{% block content %}
+<div class="card card-body mx-auto" style="max-width:600px">
+  <h1 class="h4">Eliminar {{ tipo }}</h1>
+  <p class="fw-semibold">{{ objeto }}</p>
+  <p>Se eliminará este registro de tu presupuesto. Esta acción no se puede deshacer.</p>
+  <form method="post">{% csrf_token %}<button class="btn btn-danger">Eliminar registro</button> <a href="{% url 'presupuesto:inicio' %}" class="btn btn-outline-secondary">Cancelar</a></form>
+</div>
+{% endblock %}

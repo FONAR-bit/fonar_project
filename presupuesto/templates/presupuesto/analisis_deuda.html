@@ -1,0 +1,19 @@
+{% load l10n %}
+<section id="deuda-capital" class="budget-section">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h2 class="h4 mb-0">Deuda de capital por concepto · {{ analisis_deuda.mes }}/{{ analisis_deuda.anio }}</h2>
+    <div class="d-flex gap-2">{% if deuda_prev %}<a class="btn btn-outline-secondary btn-sm" href="{{ deuda_prev }}">← Mes anterior</a>{% endif %}{% if deuda_next %}<a class="btn btn-outline-secondary btn-sm" href="{{ deuda_next }}">Mes siguiente →</a>{% endif %}</div>
+  </div>
+  <div class="budget-card p-3 mb-3"><div class="budget-muted">Deuda declarada del período{% if concepto_filtrado %} · {{ concepto_filtrado.nombre }}{% endif %}</div><div class="budget-number">${{ analisis_deuda.total|floatformat:"0g" }}</div><small>{{ analisis_deuda.informados }} de {{ analisis_deuda.conceptos }} conceptos con saldo informado. Solo categorías marcadas como deuda.</small></div>
+  {% for f in analisis_deuda.filas %}
+  <div class="mb-3">
+    <div class="d-flex flex-wrap justify-content-between gap-2 small"><span>{{ f.concepto.nombre }} <span class="text-secondary">· {{ f.concepto.detalle.nombre }}</span></span><strong>{% if f.saldo is not None %}${{ f.saldo|floatformat:"2g" }}{% else %}Sin saldo informado{% endif %}</strong></div>
+    <div class="progress mt-1" style="height:16px" aria-hidden="true"><div class="progress-bar" style="width:{{ f.barra }}%;background:#257a83"></div></div>
+  </div>
+  {% empty %}<div class="alert alert-info">No hay conceptos de deuda para este filtro. Asigna a tus conceptos de gasto un Detalle 2 marcado como «Suma a deudas de capital».</div>{% endfor %}
+  <div class="table-responsive"><table class="table table-sm table-striped"><thead><tr><th>Concepto</th><th>Detalle 2</th><th>Saldo {{ analisis_deuda.anterior }} COP</th><th>Saldo del período COP</th><th>Cambio de capital COP</th></tr></thead><tbody>{% for f in analisis_deuda.filas %}<tr><td>{{ f.concepto.nombre }}</td><td>{{ f.concepto.detalle.nombre }}</td><td>{% if f.anterior is not None %}${{ f.anterior|floatformat:"2g" }}{% else %}Sin informar{% endif %}</td><td>{% if f.saldo is not None %}${{ f.saldo|floatformat:"2g" }}{% else %}Sin informar{% endif %}</td><td class="{% if f.cambio < 0 %}text-success{% elif f.cambio > 0 %}text-danger{% else %}text-secondary{% endif %}">{% if f.cambio is not None %}${{ f.cambio|floatformat:"2g" }}{% else %}—{% endif %}</td></tr>{% empty %}<tr><td colspan="5">Sin conceptos de deuda.</td></tr>{% endfor %}</tbody></table></div>
+  <details class="mt-3"><summary>Evolución mensual de {{ anio }}</summary>
+    <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Mes</th><th>Deuda declarada COP</th><th>Conceptos informados</th></tr></thead><tbody>{% for f in analisis_deuda.evolucion %}<tr><td>{% for numero,nombre in meses %}{% if numero == f.mes %}<a href="?anio={{ anio }}&mes={{ numero }}{% if concepto_id %}&concepto={{ concepto_id }}{% endif %}#deuda-capital">{{ nombre }}</a>{% endif %}{% endfor %}</td><td>{% if f.total is not None %}${{ f.total|floatformat:"2g" }}{% else %}Sin informar{% endif %}</td><td>{{ f.informados }}/{{ f.conceptos }}</td></tr>{% endfor %}</tbody></table></div>
+  </details>
+  <p class="small text-secondary mt-2">Las barras y los saldos corresponden al mes mostrado, no al último mes de la tarjeta «Deuda de capital actual». Los meses sin saldo no se arrastran ni se interpretan como cero. El cambio es saldo del período menos saldo del mes anterior; una reducción aparece en verde. Si faltan conceptos por informar, el total es parcial. En consulta anual se muestra el último mes con saldo del año seleccionado.</p>
+</section>

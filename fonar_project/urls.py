@@ -7,6 +7,7 @@ from fonar import views
 from django.shortcuts import render
 
 urlpatterns = [
+    path('mi-presupuesto/', include('presupuesto.urls')),
     path('admin/', admin.site.urls),
     path('', include('fonar.urls')),  # vistas de socios
     path('accounts/login/', auth_views.LoginView.as_view(), name='login'),

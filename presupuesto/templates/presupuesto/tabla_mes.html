@@ -1,0 +1,89 @@
+{% load humanize l10n %}
+<div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
+  <div><h2 class="h4 mb-1">Valores de {{ periodo_nombre }} {{ anio }}</h2><p class="small text-secondary mb-0">Una fila por concepto activo. Modifica su total mensual y pulsa Guardar mes.</p></div>
+  <a class="btn btn-outline-primary btn-sm align-self-start" href="{% url 'presupuesto:planes' %}?anio={{ anio }}&mes={{ mes }}{% if concepto_id %}&concepto={{ concepto_id }}{% endif %}">Ajustar presupuesto</a>
+</div>
+{% if error_tabla %}<div class="alert alert-danger" role="alert">{{ error_tabla }} <a href="?anio={{ anio }}&mes={{ mes }}{% if concepto_id %}&concepto={{ concepto_id }}{% endif %}">Recargar mes</a></div>{% endif %}
+<form method="post" action="?anio={{ anio }}&mes={{ mes }}{% if concepto_id %}&concepto={{ concepto_id }}{% endif %}#comparacion" id="tabla-mensual">
+  {% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
+  <div class="table-responsive border rounded"><table class="table budget-table table-sm mb-0 monthly-grid">
+    <caption class="px-2">Los importes del presupuesto, neto, diferencia, capital, intereses y saldo se expresan en COP. El valor del mes usa la moneda de su fila.</caption>
+    <thead class="table-light"><tr><th>Concepto</th><th>Tipo</th><th>Detalle 2</th><th class="amount">Presupuesto COP</th><th>Valor del mes</th><th>Moneda</th><th>TRM COP/USD</th><th class="amount">Neto COP</th><th class="amount">Diferencia COP</th><th>Abono capital COP</th><th>Intereses COP</th><th class="amount">Saldo al mes COP</th><th>Detalle</th></tr></thead>
+    <tbody>{% for fila in tabla_mes %}
+      <tr data-fila-mensual data-tipo="{{ fila.concepto.tipo_calculo }}" data-presupuesto="{{ fila.previsto|unlocalize }}">
+        <td class="concept-name"><strong>{{ fila.concepto.nombre }}</strong>{% if not fila.concepto.activo %}<div class="small text-secondary">Histórico · inactivo</div>{% endif %}{% if fila.consolidada %}<div class="small text-secondary">Total anterior consolidado</div>{% endif %}{{ fila.form.presente }}
+          {% if fila.form.errors %}<div class="text-danger small" role="alert">{% for field in fila.form %}{% for error in field.errors %}<div>{{ field.label }}: {{ error }}</div>{% endfor %}{% endfor %}{{ fila.form.non_field_errors }}</div>{% endif %}
+        </td><td>{{ fila.concepto.get_tipo_display }}</td><td>{{ fila.concepto.detalle.nombre|default:"—" }}{% if fila.concepto.tipo_calculo != 'ingreso' and fila.concepto.detalle.suma_deuda %}<div class="small text-secondary">Suma a deuda</div>{% endif %}</td><td class="amount">${{ fila.previsto|floatformat:"2g" }}{% if fila.plan_original.moneda == 'USD' %}<div class="small text-secondary">USD {{ fila.plan_original.monto|floatformat:"2g" }}<br>TRM {{ fila.plan_original.tasa_cambio|floatformat:"2g" }}</div>{% endif %}</td>
+        {% if fila.bloqueada %}
+          <td colspan="3" class="small text-secondary">El registro anterior contiene varias deudas en este concepto. Conserva su detalle original; utiliza conceptos separados para cada deuda.</td>
+        {% else %}<td class="monthly-value">{{ fila.form.monto }}</td><td class="monthly-currency">{{ fila.form.moneda }}</td><td class="monthly-value">{{ fila.form.tasa_cambio }}</td>{% endif %}
+        <td class="amount" data-neto>${{ fila.real|floatformat:"2g" }}</td><td class="amount fw-semibold {% if fila.diferencia == 0 %}text-secondary{% elif fila.favorable %}text-success{% else %}text-danger{% endif %}" data-diferencia>${{ fila.diferencia|floatformat:"2g" }}</td>
+        {% if fila.bloqueada %}<td colspan="2">—</td>{% else %}
+        <td class="monthly-value">{% if fila.concepto.tipo_calculo != 'ingreso' %}{{ fila.form.capital }}{% else %}<span>—</span><div hidden>{{ fila.form.capital }}</div>{% endif %}</td>
+        <td class="monthly-value">{% if fila.concepto.tipo_calculo != 'ingreso' %}{{ fila.form.intereses }}{% else %}<span>—</span><div hidden>{{ fila.form.intereses }}</div>{% endif %}</td>{% endif %}
+        <td class="monthly-value">{% if fila.concepto.tipo_calculo != 'ingreso' %}{{ fila.form.saldo_deuda }}{% else %}—<div hidden>{{ fila.form.saldo_deuda }}</div>{% endif %}</td>
+        <td>{% if not fila.bloqueada %}<details><summary class="small">Descuentos / nota</summary><div class="p-2 bg-light rounded monthly-details">
+
+          {% if fila.concepto.tipo_calculo == 'ingreso' %}<label for="{{ fila.form.descuentos.id_for_label }}" class="form-label small mt-2">Descuentos (moneda original)</label>{{ fila.form.descuentos }}{% else %}<div hidden>{{ fila.form.descuentos }}</div>{% endif %}
+          <label for="{{ fila.form.nota.id_for_label }}" class="form-label small mt-2">Nota</label>{{ fila.form.nota }}
+        </div></details>{% else %}Conservado{% endif %}</td>
+      </tr>{% empty %}<tr><td colspan="13" class="p-3 text-secondary">Crea un concepto activo para alimentar este mes.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% if tabla_mes %}<div class="d-flex flex-wrap align-items-center gap-3 mt-3"><button type="submit" class="btn btn-primary">Guardar mes</button><small class="text-secondary">Guardar reemplaza los valores; no suma nuevos registros. Vaciar un valor guarda cero; vaciar un saldo lo deja sin informar.</small></div>{% endif %}
+</form>
+<p class="small text-secondary mt-3">Diferencia = presupuesto − neto ejecutado. Los indicadores y los saldos reflejan lo guardado y se actualizan al guardar el mes. El saldo al mes se ingresa manualmente en COP: vacío significa sin informar y 0 significa deuda pagada. Los KPI de deuda incluyen solo categorías Detalle 2 marcadas como deuda de capital. La tarjeta suma sus saldos del mes más reciente con información, sin acumular meses. Los conceptos inactivos con historial de este año se conservan visibles en todos sus meses.</p>
+<div class="rounded bg-light p-3 small">Presupuesto de salidas: <strong>${{ previsto_salida|floatformat:"2g" }}</strong> · Salidas guardadas: <strong>${{ salidas|floatformat:"2g" }}</strong> · Diferencia: <strong>${{ diferencia_salidas|floatformat:"2g" }}</strong></div>
+<style>
+  .monthly-grid{min-width:1550px;font-size:.9rem}
+  .monthly-grid thead th{position:sticky;top:0;vertical-align:middle}
+  .monthly-grid .concept-name{min-width:180px;max-width:250px}
+  .monthly-grid>tbody>tr:nth-child(odd)>td{background-color:#f3f4f5;--bs-table-bg:#f3f4f5;box-shadow:none}
+  .monthly-grid>tbody>tr:nth-child(even)>td{background-color:#fff;--bs-table-bg:#fff;box-shadow:none}
+  .monthly-grid .monthly-value{min-width:145px}
+  .monthly-grid .monthly-currency{min-width:100px}
+  .monthly-grid input[type=number]{min-width:120px;font-variant-numeric:tabular-nums}
+  .monthly-details{width:250px}
+</style>
+<script>
+(() => {
+  const form = document.getElementById('tabla-mensual');
+  if (!form) return;
+  const fmt = new Intl.NumberFormat('es-CO', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const pintar = (row, diferencia) => {
+    const cell = row.querySelector('[data-diferencia]');
+    cell.classList.remove('text-success', 'text-danger', 'text-secondary');
+    const favorable = row.dataset.tipo === 'ingreso' ? diferencia < 0 : diferencia > 0;
+    const neutral = diferencia === null || diferencia === 0;
+    cell.classList.add(neutral ? 'text-secondary' : favorable ? 'text-success' : 'text-danger');
+    cell.title = diferencia === null ? 'Pendiente de TRM' : diferencia === 0 ? 'Sin diferencia' : favorable ? 'Diferencia favorable' : 'Diferencia desfavorable';
+  };
+  const actualizar = (row, cambioMoneda=false) => {
+    const input = suffix => row.querySelector(`[name$="-${suffix}"]`);
+    if (!input('monto')) return;
+    const usd = input('moneda').value === 'USD';
+    const trm = input('tasa_cambio');
+    if(cambioMoneda && usd) trm.value = '';
+    if(!usd) trm.value = '1';
+    trm.readOnly = !usd;
+    trm.required = usd;
+    if(usd && !(Number(trm.value)>0)) {
+      row.querySelector('[data-neto]').textContent = 'Ingresa TRM';
+      row.querySelector('[data-diferencia]').textContent = '—';
+      pintar(row, null);
+      return;
+    }
+    const val = suffix => Number(input(suffix)?.value || 0);
+    const neto = Math.round((val('monto')-val('descuentos'))*(usd ? val('tasa_cambio') : 1)*100)/100;
+    row.querySelector('[data-neto]').textContent = '$'+fmt.format(neto);
+    const diferencia = Math.round((Number(row.dataset.presupuesto)-neto)*100)/100;
+    row.querySelector('[data-diferencia]').textContent = '$'+fmt.format(diferencia);
+    pintar(row, diferencia);
+  };
+  form.querySelectorAll('[data-fila-mensual]').forEach(row => actualizar(row));
+  form.addEventListener('input', event => {
+    const row = event.target.closest('[data-fila-mensual]');
+    if (row) actualizar(row, event.target.name.endsWith('-moneda'));
+  });
+})();
+</script>

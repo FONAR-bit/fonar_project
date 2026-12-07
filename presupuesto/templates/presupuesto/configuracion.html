@@ -1,0 +1,24 @@
+{% extends 'fonar/base.html' %}
+{% load l10n %}
+{% block title %}Configuración de mi presupuesto · FONAR{% endblock %}
+{% block content %}
+<div class="pb-5">
+  <a href="{% url 'presupuesto:inicio' %}?anio={{ anio }}&mes={{ mes }}">← Mi presupuesto</a>
+  {% include 'presupuesto/navegacion.html' %}
+  {% for message in messages %}<div class="alert {% if message.tags == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="alert">{{ message }}</div>{% endfor %}
+  {% if seccion == 'conceptos' %}
+  <div class="d-flex justify-content-between mb-3"><h1 class="h3">Mis conceptos</h1><a class="btn btn-primary" href="{% url 'presupuesto:concepto_nuevo' %}">Nuevo concepto</a></div>
+  <p class="text-secondary">Define aquí los conceptos que se mostrarán en la tabla mensual. Desactiva los que ya no uses para conservar su historial.</p>
+  <div class="table-responsive"><table class="table"><thead><tr><th>Nombre</th><th>Tipo</th><th>Detalle 2</th><th>Suma deuda</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>{% for c in conceptos %}<tr><td>{{ c.nombre }}</td><td>{{ c.get_tipo_display }}</td><td>{{ c.detalle.nombre|default:"—" }}</td><td>{% if c.tipo_calculo != 'ingreso' and c.detalle.suma_deuda %}Sí{% else %}No{% endif %}</td><td>{% if c.activo %}Activo{% else %}Inactivo{% endif %}</td><td><a href="{% url 'presupuesto:concepto_editar' c.pk %}">Editar</a> · {% if c.tiene_reales %}<span class="small text-secondary">Con reales: solo desactivar</span>{% else %}<a class="text-danger" href="{% url 'presupuesto:eliminar' 'concepto' c.pk %}">Eliminar</a>{% endif %}</td></tr>{% empty %}<tr><td colspan="6">Aún no tienes conceptos.</td></tr>{% endfor %}</tbody></table></div>
+  {% elif seccion == 'tipos' %}
+  <div class="d-flex justify-content-between mb-3"><h1 class="h3">Mis tipos</h1><a class="btn btn-primary" href="{% url 'presupuesto:tipo_nuevo' %}">Nuevo tipo</a></div>
+  <p>Crea opciones como Salario, Gastos familiares o Inversiones y elige si son ingreso o salida de dinero. Asígnalas desde cada concepto.</p>
+  <table class="table table-striped"><thead><tr><th>Nombre</th><th>Movimiento de dinero</th><th>Acciones</th></tr></thead><tbody>{% for t in tipos %}<tr><td>{{ t.nombre }}</td><td>{{ t.get_naturaleza_display }}</td><td><a href="{% url 'presupuesto:tipo_editar' t.pk %}">Editar</a> · <a href="{% url 'presupuesto:eliminar' 'tipo' t.pk %}">Eliminar</a></td></tr>{% empty %}<tr><td colspan="3">Aún no tienes tipos.</td></tr>{% endfor %}</tbody></table>
+  {% elif seccion == 'detalles' %}
+  <div class="d-flex justify-content-between mb-3"><h1 class="h3">Detalle 2: mis categorías</h1><a class="btn btn-primary" href="{% url 'presupuesto:detalle_nuevo' %}">Nueva categoría</a></div>
+  <p class="text-secondary">Crea tus categorías y elige cuáles suman a las deudas de capital. Asígnalas después desde la edición de cada concepto. La clasificación se aplica también a los saldos históricos.</p>
+  <div class="table-responsive"><table class="table table-striped"><thead><tr><th>Categoría</th><th>Suma a deuda de capital</th><th>Acciones</th></tr></thead><tbody>{% for d in detalles %}<tr><td>{{ d.nombre }}</td><td>{% if d.suma_deuda %}Sí{% else %}No{% endif %}</td><td><a href="{% url 'presupuesto:detalle_editar' d.pk %}">Editar</a> · <a class="text-danger" href="{% url 'presupuesto:eliminar' 'detalle' d.pk %}">Eliminar</a></td></tr>{% empty %}<tr><td colspan="3">Aún no tienes categorías.</td></tr>{% endfor %}</tbody></table></div>
+
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,53 @@
+{% extends 'fonar/base.html' %}
+{% load humanize %}
+{% block title %}Mi presupuesto · FONAR{% endblock %}
+{% block content %}
+<style>
+  .budget-header{background:#153d46;color:white;border-radius:18px;padding:1.6rem}
+  .budget-card{border:1px solid #e2e8e8;border-radius:14px;height:100%}
+  .budget-number{font-size:1.55rem;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  .budget-table th,.budget-table td{vertical-align:middle}
+  .budget-table .amount{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+  .budget-section{scroll-margin-top:1rem;margin-top:2rem}
+  .budget-progress{height:6px;background:#e8eeee;border-radius:4px;min-width:80px}
+  .budget-progress span{display:block;height:100%;border-radius:4px;background:#237a69}
+  .budget-muted{color:#546570}
+</style>
+<div class="pb-5">
+  <div class="budget-header d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div><div class="small mb-2"><i class="bi bi-lock"></i> Espacio personal</div><h1 class="h2 mb-1">Mi presupuesto</h1><p class="mb-0">Planea y actualiza tus valores mensuales en una sola tabla.</p></div>
+    <a class="btn btn-light" href="#comparacion"><i class="bi bi-table"></i> Valores del mes</a>
+  </div>
+  <p class="small text-secondary mt-2">Solo tu cuenta puede acceder a esta sección. Sus registros son independientes del balance del fondo.</p>
+  {% for message in messages %}<div class="alert {% if message.tags == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="alert">{{ message }}</div>{% endfor %}
+  <form method="get" class="d-flex flex-wrap gap-2 align-items-end my-4">
+    <div><label class="form-label" for="anio">Año</label><input id="anio" name="anio" type="number" min="2000" max="2100" value="{{ anio }}" class="form-control" required></div>
+    <div><label class="form-label" for="mes">Período</label><select name="mes" id="mes" class="form-select"><option value="0" {% if mes == 0 %}selected{% endif %}>Todo el año</option>{% for numero,nombre in meses %}<option value="{{ numero }}" {% if mes == numero %}selected{% endif %}>{{ nombre }}</option>{% endfor %}</select></div>
+    <div><label class="form-label" for="concepto-kpi">Concepto</label><select name="concepto" id="concepto-kpi" class="form-select"><option value="">Todos los conceptos</option>{% for c in conceptos %}<option value="{{ c.pk }}" {% if concepto_id == c.pk %}selected{% endif %}>{{ c.nombre }}{% if not c.activo %} (inactivo){% endif %}</option>{% endfor %}</select></div>
+    <button class="btn btn-primary" type="submit">Consultar</button><span class="small text-secondary mb-2">{{ periodo_nombre }} {{ anio }} · Valores en COP</span>
+  </form>
+  {% if concepto_filtrado %}<p class="small text-secondary">KPI, comparación y análisis filtrados por <strong>{{ concepto_filtrado.nombre }}</strong>. El guardado modifica solo este concepto.</p>{% endif %}
+  <div class="row g-3">
+    <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Ingresos netos</div><div class="budget-number text-success">${{ totales.ingreso|floatformat:"0g" }}</div><small>Presupuesto: ${{ previsto_ingreso|floatformat:"0g" }}<br>Diferencia COP: <span class="{% if diferencia_ingresos < 0 %}text-success{% elif diferencia_ingresos > 0 %}text-danger{% else %}text-secondary{% endif %}">${{ diferencia_ingresos|floatformat:"0g" }}</span></small></div></div>
+    <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Salidas totales</div><div class="budget-number">${{ salidas|floatformat:"0g" }}</div><small>Presupuesto: ${{ previsto_salida|floatformat:"0g" }}<br>Diferencia COP: <span class="{% if diferencia_salidas > 0 %}text-success{% elif diferencia_salidas < 0 %}text-danger{% else %}text-secondary{% endif %}">${{ diferencia_salidas|floatformat:"0g" }}</span><br>Incluyen todos tus tipos de salida</small></div></div>
+    <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Disponible del período</div><div class="budget-number {% if disponible < 0 %}text-danger{% else %}text-success{% endif %}">${{ disponible|floatformat:"0g" }}</div><small>Ingresos netos menos salidas</small></div></div>
+    <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Deuda de capital actual</div><div class="budget-number">${{ deuda_total|floatformat:"0g" }}</div><small>{% if deuda_periodo %}Saldos declarados de {{ deuda_periodo }}{% else %}Sin saldos diligenciados{% endif %}</small></div></div>
+  </div>
+  {% include 'presupuesto/navegacion.html' %}
+  {% if not conceptos %}<div class="alert alert-info"><h2 class="h5">Comienza con tus propios conceptos</h2><p>Agrega conceptos como salario, arriendo, mercado o ahorro. Después define sus presupuestos y completa sus valores en la tabla del mes.</p><a class="btn btn-primary" href="{% url 'presupuesto:concepto_nuevo' %}">Crear mi primer concepto</a></div>{% endif %}
+  <section id="comparacion" class="budget-section">
+    {% if mes %}{% include 'presupuesto/tabla_mes.html' %}{% else %}
+    <div class="d-flex flex-wrap justify-content-between gap-2 mb-3"><h2 class="h4">Presupuesto vs. ejecutado</h2><a class="btn btn-primary btn-sm" href="{% url 'presupuesto:planes' %}?anio={{ anio }}&mes={{ mes }}">Planificar / ajustar</a></div>
+    <div class="table-responsive"><table class="table budget-table"><thead><tr><th>Concepto</th><th>Tipo</th><th class="amount">Presupuesto</th><th class="amount">Ejecutado neto</th><th class="amount">Diferencia</th><th>Estado</th></tr></thead><tbody>
+    {% for fila in filas %}<tr><td>{{ fila.concepto.nombre }}{% if not fila.concepto.activo %} <span class="badge text-bg-secondary">Inactivo</span>{% endif %}</td><td>{{ fila.concepto.get_tipo_display }}</td><td class="amount">${{ fila.previsto|floatformat:"2g" }}</td><td class="amount">${{ fila.real|floatformat:"2g" }}</td><td class="amount fw-semibold {% if fila.diferencia == 0 %}text-secondary{% elif fila.favorable %}text-success{% else %}text-danger{% endif %}">${{ fila.diferencia|floatformat:"2g" }}</td><td><span class="small {% if fila.favorable %}text-success{% else %}text-danger{% endif %}">{% if fila.concepto.tipo_calculo == 'ingreso' %}{% if fila.favorable %}Meta alcanzada{% else %}Por recibir{% endif %}{% else %}{% if fila.favorable %}Dentro del presupuesto{% else %}Excedido{% endif %}{% endif %}</span><div class="budget-progress mt-1" aria-hidden="true"><span style="width:{{ fila.porcentaje }}%;{% if not fila.favorable %}background:#ba3c4c{% endif %}"></span></div></td></tr>
+    {% empty %}<tr><td colspan="6" class="text-secondary">Aún no tienes conceptos.</td></tr>{% endfor %}
+    </tbody></table></div>
+    <div class="rounded bg-light p-3 small">Presupuesto de salidas: <strong>${{ previsto_salida|floatformat:"2g" }}</strong> · Diferencia frente a salidas reales: <strong>${{ diferencia_salidas|floatformat:"2g" }}</strong><br>Diferencia = presupuesto − ejecutado. Para ingresos, una diferencia positiva indica dinero pendiente de recibir. Para salidas, indica presupuesto sin utilizar; en ahorro no implica haber cumplido la meta.</div>
+    <p class="small text-secondary mt-2">Detalle ejecutado: gastos ${{ totales.gasto|floatformat:"2g" }} · ahorro ${{ totales.ahorro|floatformat:"2g" }} · impuestos ${{ totales.impuesto|floatformat:"2g" }}.</p>
+    {% endif %}
+  </section>
+  {% if mes == 0 %}<section class="budget-section"><h2 class="h4">Evolución del año</h2><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Mes</th><th class="text-end">Ingresos netos COP</th><th class="text-end">Salidas COP</th></tr></thead><tbody>{% for fila in mensual %}<tr><td>{% for numero,nombre in meses %}{% if numero == fila.mes %}{{ nombre }}{% endif %}{% endfor %}</td><td class="text-end">${{ fila.ingresos|floatformat:"2g" }}</td><td class="text-end">${{ fila.salidas|floatformat:"2g" }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+
+  {% include 'presupuesto/analisis_deuda.html' %}
+</div>
+{% endblock %}

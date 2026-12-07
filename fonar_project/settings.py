@@ -26,6 +26,7 @@ INSTALLED_APPS = [
     'django.contrib.humanize',
     'fonar',
     'dashboard',
+    'presupuesto',
     "widget_tweaks",
 ]
 
@@ -60,12 +61,13 @@ TEMPLATES = [
 WSGI_APPLICATION = 'fonar_project.wsgi.application'
 
 # 🚀 Base de datos → Railway inyecta DATABASE_URL automáticamente
-DATABASES = {
-    "default": dj_database_url.parse(
-        "postgresql://postgres:PTEiebmQjTHGgaiJPUcPxDvxWQwkgtUF@crossover.proxy.rlwy.net:48990/railway",
-        conn_max_age=600
-    )
-}
+# La conexión se configura en Railway; nunca guardar credenciales en el repositorio.
+from django.core.exceptions import ImproperlyConfigured
+
+database_url = os.getenv("DATABASE_URL")
+if not database_url:
+    raise ImproperlyConfigured("Configura DATABASE_URL antes de iniciar FONAR.")
+DATABASES = {"default": dj_database_url.parse(database_url, conn_max_age=600)}
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
@@ -103,5 +105,6 @@ LOGOUT_REDIRECT_URL = '/accounts/login/'
 
 CSRF_TRUSTED_ORIGINS = [
     "https://web-production-02dea.up.railway.app",
+    "https://efficient-adaptation-pruebas.up.railway.app",
 ]
 
