@@ -3,10 +3,12 @@ from django.urls import path, include
 from django.contrib.auth import views as auth_views
 from django.conf import settings
 from django.conf.urls.static import static
-from fonar import views, pwa
+from fonar import views, pwa, session_idle
 from django.shortcuts import render
 
 urlpatterns = [
+    path('session/status/', session_idle.session_status, name='session_status'),
+    path('session/activity/', session_idle.session_activity, name='session_activity'),
     path('app/', pwa.launch, name='pwa_launch'),
     path('manifest.webmanifest', pwa.manifest, name='pwa_manifest'),
     path('sw.js', pwa.service_worker, name='pwa_worker'),

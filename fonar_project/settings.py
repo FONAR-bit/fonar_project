@@ -37,6 +37,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'fonar.session_idle.IdleSessionMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -108,3 +109,8 @@ CSRF_TRUSTED_ORIGINS = [
     "https://efficient-adaptation-pruebas.up.railway.app",
 ]
 
+
+# Ten-minute sliding idle timeout, enforced on the server for every interface.
+SESSION_IDLE_TIMEOUT = 600
+SESSION_COOKIE_AGE = 600
+SESSION_SAVE_EVERY_REQUEST = False

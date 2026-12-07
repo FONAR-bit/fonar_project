@@ -1,0 +1,4 @@
+{% load static %}
+{% if user.is_authenticated %}
+<script src="{% static 'js/session-idle.js' %}" data-status="{% url 'session_status' %}" data-activity="{% url 'session_activity' %}" data-login="{% if request.path|slice:':7' == '/admin/' %}{% url 'admin:login' %}{% elif request.path|slice:':11' == '/dashboard/' %}{% url 'dashboard:admin-login' %}{% else %}{% url 'login' %}{% endif %}" defer></script>
+{% endif %}
