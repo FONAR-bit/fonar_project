@@ -10,21 +10,21 @@
     <caption class="px-2">Los importes del presupuesto, neto, diferencia, capital, intereses y saldo se expresan en COP. El valor del mes usa la moneda de su fila.</caption>
     <thead class="table-light"><tr><th>Concepto</th><th>Tipo</th><th>Detalle 2</th><th class="amount">Presupuesto COP</th><th>Valor del mes</th><th>Moneda</th><th>TRM COP/USD</th><th class="amount">Neto COP</th><th class="amount">Diferencia COP</th><th>Abono capital COP</th><th>Intereses COP</th><th class="amount">Saldo al mes COP</th><th>Detalle</th></tr></thead>
     <tbody>{% for fila in tabla_mes %}
-      <tr data-fila-mensual data-tipo="{{ fila.concepto.tipo }}" data-presupuesto="{{ fila.previsto|unlocalize }}">
+      <tr data-fila-mensual data-tipo="{{ fila.concepto.tipo_calculo }}" data-presupuesto="{{ fila.previsto|unlocalize }}">
         <td class="concept-name"><strong>{{ fila.concepto.nombre }}</strong>{% if not fila.concepto.activo %}<div class="small text-secondary">Histórico · inactivo</div>{% endif %}{% if fila.consolidada %}<div class="small text-secondary">Total anterior consolidado</div>{% endif %}{{ fila.form.presente }}
           {% if fila.form.errors %}<div class="text-danger small" role="alert">{% for field in fila.form %}{% for error in field.errors %}<div>{{ field.label }}: {{ error }}</div>{% endfor %}{% endfor %}{{ fila.form.non_field_errors }}</div>{% endif %}
-        </td><td>{{ fila.concepto.get_tipo_display }}</td><td>{{ fila.concepto.detalle.nombre|default:"—" }}{% if fila.concepto.tipo == 'gasto' and fila.concepto.detalle.suma_deuda %}<div class="small text-secondary">Suma a deuda</div>{% endif %}</td><td class="amount">${{ fila.previsto|floatformat:"2g" }}{% if fila.plan_original.moneda == 'USD' %}<div class="small text-secondary">USD {{ fila.plan_original.monto|floatformat:"2g" }}<br>TRM {{ fila.plan_original.tasa_cambio|floatformat:"2g" }}</div>{% endif %}</td>
+        </td><td>{{ fila.concepto.get_tipo_display }}</td><td>{{ fila.concepto.detalle.nombre|default:"—" }}{% if fila.concepto.tipo_calculo != 'ingreso' and fila.concepto.detalle.suma_deuda %}<div class="small text-secondary">Suma a deuda</div>{% endif %}</td><td class="amount">${{ fila.previsto|floatformat:"2g" }}{% if fila.plan_original.moneda == 'USD' %}<div class="small text-secondary">USD {{ fila.plan_original.monto|floatformat:"2g" }}<br>TRM {{ fila.plan_original.tasa_cambio|floatformat:"2g" }}</div>{% endif %}</td>
         {% if fila.bloqueada %}
           <td colspan="3" class="small text-secondary">El registro anterior contiene varias deudas en este concepto. Conserva su detalle original; utiliza conceptos separados para cada deuda.</td>
         {% else %}<td class="monthly-value">{{ fila.form.monto }}</td><td class="monthly-currency">{{ fila.form.moneda }}</td><td class="monthly-value">{{ fila.form.tasa_cambio }}</td>{% endif %}
         <td class="amount" data-neto>${{ fila.real|floatformat:"2g" }}</td><td class="amount fw-semibold {% if fila.diferencia == 0 %}text-secondary{% elif fila.favorable %}text-success{% else %}text-danger{% endif %}" data-diferencia>${{ fila.diferencia|floatformat:"2g" }}</td>
         {% if fila.bloqueada %}<td colspan="2">—</td>{% else %}
-        <td class="monthly-value">{% if fila.concepto.tipo == 'gasto' %}{{ fila.form.capital }}{% else %}<span>—</span><div hidden>{{ fila.form.capital }}</div>{% endif %}</td>
-        <td class="monthly-value">{% if fila.concepto.tipo == 'gasto' %}{{ fila.form.intereses }}{% else %}<span>—</span><div hidden>{{ fila.form.intereses }}</div>{% endif %}</td>{% endif %}
-        <td class="monthly-value">{% if fila.concepto.tipo == 'gasto' %}{{ fila.form.saldo_deuda }}{% else %}—<div hidden>{{ fila.form.saldo_deuda }}</div>{% endif %}</td>
+        <td class="monthly-value">{% if fila.concepto.tipo_calculo != 'ingreso' %}{{ fila.form.capital }}{% else %}<span>—</span><div hidden>{{ fila.form.capital }}</div>{% endif %}</td>
+        <td class="monthly-value">{% if fila.concepto.tipo_calculo != 'ingreso' %}{{ fila.form.intereses }}{% else %}<span>—</span><div hidden>{{ fila.form.intereses }}</div>{% endif %}</td>{% endif %}
+        <td class="monthly-value">{% if fila.concepto.tipo_calculo != 'ingreso' %}{{ fila.form.saldo_deuda }}{% else %}—<div hidden>{{ fila.form.saldo_deuda }}</div>{% endif %}</td>
         <td>{% if not fila.bloqueada %}<details><summary class="small">Descuentos / nota</summary><div class="p-2 bg-light rounded monthly-details">
 
-          {% if fila.concepto.tipo == 'ingreso' %}<label for="{{ fila.form.descuentos.id_for_label }}" class="form-label small mt-2">Descuentos (moneda original)</label>{{ fila.form.descuentos }}{% else %}<div hidden>{{ fila.form.descuentos }}</div>{% endif %}
+          {% if fila.concepto.tipo_calculo == 'ingreso' %}<label for="{{ fila.form.descuentos.id_for_label }}" class="form-label small mt-2">Descuentos (moneda original)</label>{{ fila.form.descuentos }}{% else %}<div hidden>{{ fila.form.descuentos }}</div>{% endif %}
           <label for="{{ fila.form.nota.id_for_label }}" class="form-label small mt-2">Nota</label>{{ fila.form.nota }}
         </div></details>{% else %}Conservado{% endif %}</td>
       </tr>{% empty %}<tr><td colspan="13" class="p-3 text-secondary">Crea un concepto activo para alimentar este mes.</td></tr>{% endfor %}

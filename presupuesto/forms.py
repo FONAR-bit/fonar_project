@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Concepto, Deuda, Movimiento, EjecucionMensual, DetalleConcepto
+from .models import Concepto, Deuda, Movimiento, EjecucionMensual, DetalleConcepto, TipoConcepto
 
 MESES = [(1, 'Enero'), (2, 'Febrero'), (3, 'Marzo'), (4, 'Abril'), (5, 'Mayo'), (6, 'Junio'), (7, 'Julio'), (8, 'Agosto'), (9, 'Septiembre'), (10, 'Octubre'), (11, 'Noviembre'), (12, 'Diciembre')]
 
@@ -19,17 +19,56 @@ class StyledForm(forms.ModelForm):
 class ConceptoForm(StyledForm):
     class Meta:
         model = Concepto
-        fields = ['nombre', 'tipo', 'detalle', 'activo']
+        fields = ['nombre', 'tipo_personal', 'detalle', 'activo']
         help_texts = {'detalle': 'Categoría propia, por ejemplo Créditos bancarios o Servicios públicos. Su configuración determina si cuenta como deuda de capital.'}
 
     def __init__(self, *args, usuario, **kwargs):
+        instance = kwargs.get('instance')
+        legacy = args[0].get('tipo') if args and args[0] is not None and 'tipo_personal' not in args[0] else None
+        empty = not TipoConcepto.objects.filter(usuario=usuario).exists()
+        defaults = {}
+        for codigo, nombre in Concepto.TIPOS:
+            if empty or legacy == codigo or (instance and not instance.tipo_personal_id and instance.tipo == codigo):
+                defaults[codigo], _ = TipoConcepto.objects.get_or_create(usuario=usuario, nombre=nombre,
+                    defaults={'naturaleza': 'ingreso' if codigo == 'ingreso' else 'salida'})
+        if legacy in defaults:
+            data = args[0].copy()
+            data['tipo_personal'] = defaults[legacy].pk
+            args = (data,) + args[1:]
         super().__init__(*args, **kwargs)
+        if not self.instance.tipo_personal_id and self.instance.tipo in defaults:
+            self.initial['tipo_personal'] = defaults[self.instance.tipo].pk
         self.fields['detalle'].queryset = DetalleConcepto.objects.filter(usuario=usuario)
+        self.fields['tipo_personal'].queryset = TipoConcepto.objects.filter(usuario=usuario)
+        self.fields['tipo_personal'].required = True
+        self.fields['tipo_personal'].help_text = 'Crea o edita tus opciones en la sección Tipos.'
+
+
+    def clean(self):
+        data = super().clean()
+        tipo = data.get('tipo_personal')
+        if tipo and not self.instance.pk:
+            self.instance.tipo = 'ingreso' if tipo.naturaleza == 'ingreso' else 'gasto'
+        return data
 
     def clean_nombre(self):
         nombre = self.cleaned_data['nombre']
         if Concepto.objects.filter(usuario_id=self.instance.usuario_id, nombre=nombre).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError('Ya tienes un concepto con este nombre.')
+        return nombre
+
+
+class TipoForm(StyledForm):
+    class Meta:
+        model = TipoConcepto
+        fields = ['nombre', 'naturaleza']
+        labels = {'naturaleza': 'Movimiento de dinero'}
+        help_texts = {'naturaleza': 'Determina los indicadores y colores. Con datos reales se conserva la dirección para proteger el historial.'}
+
+    def clean_nombre(self):
+        nombre = self.cleaned_data['nombre']
+        if TipoConcepto.objects.filter(usuario=self.instance.usuario, nombre=nombre).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError('Ya tienes un tipo con este nombre.')
         return nombre
 
 

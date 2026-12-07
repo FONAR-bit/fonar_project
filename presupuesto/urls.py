@@ -3,6 +3,9 @@ from . import views
 
 app_name = 'presupuesto'
 urlpatterns = [
+    path('tipos/', views.configuracion, {'seccion': 'tipos'}, name='tipos'),
+    path('tipos/nuevo/', views.tipo_concepto, name='tipo_nuevo'),
+    path('tipos/<int:pk>/', views.tipo_concepto, name='tipo_editar'),
     path('', views.inicio, name='inicio'),
     path('conceptos/', views.configuracion, {'seccion': 'conceptos'}, name='conceptos'),
     path('detalles/', views.configuracion, {'seccion': 'detalles'}, name='detalles'),

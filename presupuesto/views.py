@@ -13,8 +13,8 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, EjecucionForm, DetalleForm, FilaPlanForm, MESES
-from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto, ZERO
+from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, EjecucionForm, DetalleForm, FilaPlanForm, TipoForm, MESES
+from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto, TipoConcepto, ZERO
 from .services import resumen, movimientos_efectivos, analisis_deuda, conceptos_del_anio, tiene_reales
 
 
@@ -22,7 +22,7 @@ def revision_tabla(usuario):
     import hashlib
     import json
     from django.core.serializers.json import DjangoJSONEncoder
-    data = [list(Concepto.objects.filter(usuario=usuario).order_by('pk').values()),
+    data = [list(TipoConcepto.objects.filter(usuario=usuario).order_by('pk').values()), list(Concepto.objects.filter(usuario=usuario).order_by('pk').values()),
             list(DetalleConcepto.objects.filter(usuario=usuario).order_by('pk').values()),
             list(EjecucionMensual.objects.filter(concepto__usuario=usuario).order_by('pk').values()),
             list(Movimiento.objects.filter(concepto__usuario=usuario).order_by('pk').values()),
@@ -150,7 +150,9 @@ def inicio(request):
 
 @privado
 @require_http_methods(['GET', 'POST'])
+@transaction.atomic
 def concepto(request, pk=None):
+    get_user_model().objects.select_for_update().get(pk=request.user.pk)
     obj = get_object_or_404(Concepto, pk=pk, usuario=request.user) if pk else Concepto(usuario=request.user)
     form = ConceptoForm(request.POST or None, instance=obj, usuario=request.user)
     if request.method == 'POST' and form.is_valid():
@@ -247,7 +249,7 @@ def movimiento(request, pk=None):
 @transaction.atomic
 def eliminar(request, tipo, pk):
     get_user_model().objects.select_for_update().get(pk=request.user.pk)
-    models = {'concepto': (Concepto, 'usuario'), 'detalle': (DetalleConcepto, 'usuario'), 'deuda': (Deuda, 'usuario'),
+    models = {'tipo': (TipoConcepto, 'usuario'), 'concepto': (Concepto, 'usuario'), 'detalle': (DetalleConcepto, 'usuario'), 'deuda': (Deuda, 'usuario'),
               'movimiento': (Movimiento, 'concepto__usuario'), 'presupuesto': (PresupuestoMensual, 'concepto__usuario')}
     if tipo not in models:
         from django.http import Http404
@@ -262,11 +264,11 @@ def eliminar(request, tipo, pk):
             obj.delete()
             messages.success(request, 'Registro eliminado.')
         except ProtectedError:
-            messages.error(request, 'Tiene conceptos asociados. Reasígnalos antes de eliminar este Detalle 2.' if tipo == 'detalle'
+            messages.error(request, 'Tiene conceptos asociados. Reasígnalos antes de eliminar este tipo.' if tipo == 'tipo' else 'Tiene conceptos asociados. Reasígnalos antes de eliminar este Detalle 2.' if tipo == 'detalle'
                            else 'Tiene registros asociados. Puedes desactivar el concepto para conservar su historial.')
         if tipo == 'presupuesto':
             return redirect(f"{reverse('presupuesto:planes')}?anio={obj.anio}&mes={obj.mes}")
-        return redirect({'concepto': 'presupuesto:conceptos', 'detalle': 'presupuesto:detalles', 'deuda': 'presupuesto:deudas',
+        return redirect({'tipo': 'presupuesto:tipos', 'concepto': 'presupuesto:conceptos', 'detalle': 'presupuesto:detalles', 'deuda': 'presupuesto:deudas',
                          'presupuesto': 'presupuesto:planes'}.get(tipo, 'presupuesto:inicio'))
     return render(request, 'presupuesto/eliminar.html', {'objeto': obj, 'tipo': tipo})
 
@@ -281,6 +283,7 @@ def configuracion(request, seccion):
     context['conceptos'] = Concepto.objects.filter(usuario=request.user).select_related('detalle').annotate(
         tiene_reales=Exists(EjecucionMensual.objects.filter(concepto_id=OuterRef('pk')))
         | Exists(Movimiento.objects.filter(concepto_id=OuterRef('pk'))))
+    context['tipos'] = TipoConcepto.objects.filter(usuario=request.user)
     context['detalles'] = DetalleConcepto.objects.filter(usuario=request.user)
     context['deudas'] = Deuda.objects.filter(usuario=request.user)
     context['planes'] = PresupuestoMensual.objects.filter(concepto__usuario=request.user, anio=context['anio']).select_related('concepto').order_by('mes', 'concepto__nombre')
@@ -361,3 +364,17 @@ def planificacion_tabla(request):
         else:
             context['error_tabla'] = 'Revisa los campos señalados. No se guardó ninguna fila.'
     return render(request, 'presupuesto/planificacion_tabla.html', context, status=status)
+
+
+@privado
+@require_http_methods(['GET', 'POST'])
+@transaction.atomic
+def tipo_concepto(request, pk=None):
+    get_user_model().objects.select_for_update().get(pk=request.user.pk)
+    obj = get_object_or_404(TipoConcepto, pk=pk, usuario=request.user) if pk else TipoConcepto(usuario=request.user)
+    form = TipoForm(request.POST or None, instance=obj)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Tipo guardado.')
+        return redirect('presupuesto:tipos')
+    return render(request, 'presupuesto/form.html', {'form': form, 'titulo': 'Editar tipo' if pk else 'Nuevo tipo', 'volver': reverse('presupuesto:tipos')})

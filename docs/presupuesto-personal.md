@@ -109,7 +109,7 @@ cualquier consulta. Las pruebas no leen ni escriben en Railway. El servicio usa
 transacciones y bloqueo del usuario en PostgreSQL para serializar guardados; SQLite
 no verifica el comportamiento de esos bloqueos concurrentes.
 
-Validación de esta entrega: 50 pruebas automáticas, incluidos precarga mensual,
+Validación de esta entrega: 54 pruebas automáticas, incluidos precarga mensual,
 reemplazo, cero, doble guardado, aislamiento, moneda, conservación del historial,
 saldos manuales (cero/vacío/último mes/año), categorías privadas y su clasificación,
 filtro de KPI por concepto, análisis histórico y migración de saldos existentes,
@@ -198,3 +198,7 @@ La vista anual de planificación incluye una columna **Total** por concepto: sum
 los doce meses en COP, con la TRM de cada mes USD. Si hay presupuestos USD, muestra
 también su subtotal original en dólares. No suma cantidades de monedas distintas
 como si fueran equivalentes. Sin meses presupuestados muestra Sin presupuesto.
+
+
+### Tipos propios
+Cada socio administra sus tipos en **Tipos**, con nombre y dirección de dinero (ingreso/salida), y los asigna desde Conceptos. Las migraciones 0007 y 0008 conservan los tipos existentes como opciones privadas de cada propietario. Los cálculos, colores, descuentos y deuda usan la dirección del tipo; no su nombre. Se puede renombrar un tipo usado; con datos reales se bloquea cambiar su dirección para preservar el historial. Los tipos con conceptos asociados no se eliminan. Los cambios de configuración invalidan tablas abiertas para evitar guardar con una clasificación desactualizada.

@@ -3,4 +3,5 @@
   <a class="btn btn-sm {% if seccion == 'planes' %}btn-dark{% else %}btn-outline-dark{% endif %}" href="{% url 'presupuesto:planes' %}?anio={{ anio }}&mes={{ mes }}">Planificación</a>
   <a class="btn btn-sm {% if seccion == 'conceptos' %}btn-dark{% else %}btn-outline-dark{% endif %}" href="{% url 'presupuesto:conceptos' %}">Conceptos</a>
   <a class="btn btn-sm {% if seccion == 'detalles' %}btn-dark{% else %}btn-outline-dark{% endif %}" href="{% url 'presupuesto:detalles' %}">Detalle 2</a>
+  <a class="btn btn-sm {% if seccion == 'tipos' %}btn-dark{% else %}btn-outline-dark{% endif %}" href="{% url 'presupuesto:tipos' %}">Tipos</a>
 </nav>

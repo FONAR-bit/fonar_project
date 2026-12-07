@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, Client
 from django.urls import reverse
 
-from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto
+from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto, TipoConcepto
 from .services import resumen, analisis_deuda
 
 
@@ -37,7 +37,7 @@ class PresupuestoTests(TestCase):
         response = self.client.get(reverse('presupuesto:inicio'))
         self.assertContains(response, 'Mi presupuesto')
         self.assertEqual(Movimiento.objects.count(), 0)
-        for model in [Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto]:
+        for model in [Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto, TipoConcepto]:
             self.assertNotIn(model, admin.site._registry)
 
     def test_anonymous_redirected(self):
@@ -811,3 +811,71 @@ class PresupuestoTests(TestCase):
         row=next(r for r in response.context['filas_plan'] if r['concepto'].pk==self.ingreso.pk)
         self.assertEqual(row['total_usd'],49500)
         self.assertEqual(row['total_cop'],175501000)
+
+    def test_custom_types_direction_totals_and_debt(self):
+        for nombre, naturaleza in [('Honorarios', 'ingreso'), ('Bancos', 'salida')]:
+            self.assertEqual(self.client.post(reverse('presupuesto:tipo_nuevo'), {'nombre': nombre, 'naturaleza': naturaleza}).status_code, 302)
+            tipo = TipoConcepto.objects.get(usuario=self.uno, nombre=nombre)
+            self.assertEqual(self.client.post(reverse('presupuesto:concepto_nuevo'), {'nombre': nombre, 'tipo_personal': tipo.pk, 'detalle': self.detalle_deuda.pk, 'activo':'on'}).status_code, 302)
+            c = Concepto.objects.get(usuario=self.uno, nombre=nombre)
+            PresupuestoMensual.objects.create(concepto=c, anio=2027, mes=1, monto=100)
+            e = EjecucionMensual(concepto=c, anio=2027, mes=1, monto=120 if naturaleza == 'ingreso' else 80,
+                                 descuentos=10 if naturaleza == 'ingreso' else 0,
+                                 saldo_deuda=500 if naturaleza == 'salida' else None)
+            e.full_clean()
+            e.save()
+            self.assertEqual(c.get_tipo_display(), nombre)
+        r = resumen(self.uno, 2027, 1)
+        self.assertEqual(r['totales']['ingreso'], 110)
+        self.assertEqual(r['salidas'], 80)
+        self.assertEqual(r['disponible'], 30)
+        self.assertEqual(r['deuda_total'], 500)
+        self.assertEqual(analisis_deuda(self.uno, 2027, 1)['total'], 500)
+        self.assertTrue(all(f['favorable'] for f in r['filas']))
+
+    def test_custom_types_ownership_permissions_and_protected_delete(self):
+        tipo = TipoConcepto.objects.create(usuario=self.dos, nombre='Privado', naturaleza='salida')
+        for route, args in [('tipo_editar', [tipo.pk]), ('eliminar', ['tipo', tipo.pk])]:
+            self.assertEqual(self.client.get(reverse('presupuesto:'+route,args=args)).status_code, 404)
+            self.assertEqual(self.client.post(reverse('presupuesto:'+route,args=args), {}).status_code, 404)
+        response = self.client.post(reverse('presupuesto:concepto_nuevo'), {'nombre':'No permitido', 'tipo_personal':tipo.pk, 'activo':'on'})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Concepto.objects.filter(nombre='No permitido').exists())
+        own = TipoConcepto.objects.create(usuario=self.uno, nombre='Propio', naturaleza='salida')
+        self.gasto.tipo_personal = own
+        self.gasto.save()
+        self.client.post(reverse('presupuesto:eliminar',args=['tipo', own.pk]))
+        self.assertTrue(TipoConcepto.objects.filter(pk=own.pk).exists())
+        for user in [self.admin, get_user_model().objects.create_user(username='externo_tipo',tipo_usuario='tercero')]:
+            self.client.force_login(user)
+            for route, args in [('tipos', []), ('tipo_nuevo', []), ('tipo_editar', [own.pk])]:
+                self.assertEqual(self.client.get(reverse('presupuesto:'+route,args=args)).status_code,403)
+
+    def test_custom_type_rename_preserves_selection_and_history(self):
+        tipo = TipoConcepto.objects.create(usuario=self.uno,nombre='Gasto',naturaleza='salida')
+        self.gasto.tipo_personal = tipo
+        self.gasto.save()
+        EjecucionMensual.objects.create(concepto=self.gasto,anio=2027,mes=1,monto=90)
+        url = reverse('presupuesto:tipo_editar',args=[tipo.pk])
+        self.assertEqual(self.client.post(url, {'nombre':'Familia','naturaleza':'salida'}).status_code,302)
+        self.client.get(reverse('presupuesto:concepto_editar',args=[self.gasto.pk]))
+        self.assertFalse(TipoConcepto.objects.filter(usuario=self.uno,nombre='Gasto').exists())
+        self.gasto.refresh_from_db()
+        self.assertEqual(self.gasto.get_tipo_display(),'Familia')
+        response = self.client.post(url, {'nombre':'Familia','naturaleza':'ingreso'})
+        self.assertEqual(response.status_code,200)
+        tipo.refresh_from_db()
+        self.assertEqual(tipo.naturaleza,'salida')
+
+    def test_type_migration_preserves_legacy_totals_and_owners(self):
+        from importlib import import_module
+        from django.apps import apps
+        migration = import_module('presupuesto.migrations.0008_tipos_existentes')
+        before = resumen(self.uno,2027,1)
+        migration.migrar(apps,None)
+        migration.migrar(apps,None)
+        for c in Concepto.objects.all():
+            self.assertEqual(c.tipo_personal.usuario_id,c.usuario_id)
+            self.assertEqual(c.tipo_calculo,c.tipo)
+        self.assertEqual(TipoConcepto.objects.filter(usuario=self.uno).count(),4)
+        self.assertEqual(resumen(self.uno,2027,1)['disponible'],before['disponible'])

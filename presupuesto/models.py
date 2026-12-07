@@ -21,11 +21,34 @@ class DetalleConcepto(models.Model):
         return self.nombre
 
 
+class TipoConcepto(models.Model):
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    nombre = models.CharField(max_length=100)
+    naturaleza = models.CharField(max_length=7, choices=[('ingreso', 'Ingreso de dinero'), ('salida', 'Salida de dinero')])
+
+    class Meta:
+        ordering = ['nombre']
+        constraints = [models.UniqueConstraint(fields=['usuario', 'nombre'], name='tipo_usuario_nombre')]
+
+    def __str__(self):
+        return f'{self.nombre} ({self.get_naturaleza_display()})'
+
+    def clean(self):
+        if self.pk:
+            anterior = TipoConcepto.objects.get(pk=self.pk)
+            if anterior.naturaleza != self.naturaleza:
+                conceptos = self.conceptos.all()
+                if (Movimiento.objects.filter(concepto__in=conceptos).exists()
+                        or EjecucionMensual.objects.filter(concepto__in=conceptos).exists()):
+                    raise ValidationError({'naturaleza': 'Este tipo tiene datos reales. Conserva su dirección y crea otro tipo para no reclasificar el historial.'})
+
+
 class Concepto(models.Model):
     TIPOS = [('ingreso', 'Ingreso'), ('gasto', 'Gasto'), ('ahorro', 'Ahorro'), ('impuesto', 'Impuesto')]
     usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     nombre = models.CharField(max_length=100)
     tipo = models.CharField(max_length=10, choices=TIPOS)
+    tipo_personal = models.ForeignKey(TipoConcepto, on_delete=models.PROTECT, null=True, blank=True, related_name='conceptos', verbose_name='Tipo')
     activo = models.BooleanField(default=True)
     detalle = models.ForeignKey(DetalleConcepto, on_delete=models.PROTECT, null=True, blank=True,
                                related_name='conceptos', verbose_name='Detalle 2')
@@ -37,13 +60,26 @@ class Concepto(models.Model):
     def __str__(self):
         return f'{self.nombre} ({self.get_tipo_display()})'
 
+    @property
+    def tipo_calculo(self):
+        if self.tipo_personal_id:
+            if self.tipo_personal.naturaleza == 'ingreso':
+                return 'ingreso'
+            return self.tipo if self.tipo in ('ahorro', 'impuesto') else 'gasto'
+        return self.tipo
+
+    def get_tipo_display(self):
+        return self.tipo_personal.nombre if self.tipo_personal_id else dict(self.TIPOS).get(self.tipo, self.tipo)
+
     def clean(self):
+        if self.tipo_personal_id and self.tipo_personal.usuario_id != self.usuario_id:
+            raise ValidationError({'tipo_personal': 'Selecciona un tipo propio.'})
         if self.detalle_id and self.detalle.usuario_id != self.usuario_id:
             raise ValidationError({'detalle': 'Selecciona un Detalle 2 propio.'})
         if self.pk:
             anterior = Concepto.objects.get(pk=self.pk)
-            if anterior.tipo != self.tipo and (self.movimientos.exists() or self.presupuestos.exists() or self.ejecuciones.exists()):
-                raise ValidationError({'tipo': 'El concepto ya tiene registros. Crea otro concepto para cambiar de tipo.'})
+            if (anterior.tipo_calculo == 'ingreso') != (self.tipo_calculo == 'ingreso') and (self.movimientos.exists() or self.presupuestos.exists() or self.ejecuciones.exists()):
+                raise ValidationError({'tipo_personal': 'El concepto ya tiene registros. Crea otro concepto para cambiar de tipo.'})
 
 
 class PresupuestoMensual(models.Model):
@@ -130,7 +166,7 @@ class Movimiento(models.Model):
         errors = {}
         if self.descuentos > self.monto:
             errors['descuentos'] = 'Los descuentos no pueden superar el valor original.'
-        if self.concepto_id and self.concepto.tipo != 'ingreso' and self.descuentos:
+        if self.concepto_id and self.concepto.tipo_calculo != 'ingreso' and self.descuentos:
             errors['descuentos'] = 'Los descuentos solo aplican a ingresos.'
         if self.moneda == 'COP':
             self.tasa_cambio = Decimal('1')
@@ -138,7 +174,7 @@ class Movimiento(models.Model):
             deuda = self.deuda
             if self.concepto_id and deuda.usuario_id != self.concepto.usuario_id:
                 errors['deuda'] = 'Selecciona una deuda propia.'
-            if self.moneda != 'COP' or (self.concepto_id and self.concepto.tipo != 'gasto'):
+            if self.moneda != 'COP' or (self.concepto_id and self.concepto.tipo_calculo == 'ingreso'):
                 errors['deuda'] = 'Los pagos de deudas deben registrarse como gasto en COP.'
             if self.fecha and self.fecha < deuda.fecha_inicial:
                 errors['fecha'] = 'El pago no puede ser anterior al saldo inicial de la deuda.'
@@ -197,9 +233,9 @@ class EjecucionMensual(models.Model):
         if self.monto is not None and self.descuentos is not None:
             if self.descuentos > self.monto:
                 errors['descuentos'] = 'Los descuentos no pueden superar el valor.'
-            if self.concepto_id and self.concepto.tipo != 'ingreso' and self.descuentos:
+            if self.concepto_id and self.concepto.tipo_calculo != 'ingreso' and self.descuentos:
                 errors['descuentos'] = 'Los descuentos solo aplican a ingresos.'
-        if self.concepto_id and self.concepto.tipo != 'gasto' and self.saldo_deuda is not None:
+        if self.concepto_id and self.concepto.tipo_calculo == 'ingreso' and self.saldo_deuda is not None:
             errors['saldo_deuda'] = 'El saldo de deuda corresponde a un concepto de gasto.'
         # Capital e intereses son datos informativos del mes. El saldo se declara
         # directamente y no se calcula a partir de una deuda configurada aparte.
