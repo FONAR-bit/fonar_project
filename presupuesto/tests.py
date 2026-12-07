@@ -359,7 +359,7 @@ class PresupuestoTests(TestCase):
         self.gasto.save()
         response = self.client.get(url)
         self.assertEqual(response.context['salidas'], 25)
-        self.assertNotContains(response, f'name="c{self.gasto.pk}-monto"')
+        self.assertContains(response, f'name="c{self.gasto.pk}-monto"')
         annual = reverse('presupuesto:inicio')+'?anio=2026&mes=0'
         self.assertNotContains(self.client.get(annual), 'Guardar mes')
         self.assertEqual(self.client.post(annual, {}).status_code, 400)
@@ -661,3 +661,133 @@ class PresupuestoTests(TestCase):
         self.assertEqual(self.ajeno.detalle.usuario,self.dos)
         self.assertEqual(DetalleConcepto.objects.filter(usuario=self.uno,nombre='Deudas de capital').count(),1)
         self.assertEqual(resumen(self.uno,2026,6)['deuda_total'],2000)
+
+    def plan_payload(self, anio=2026, mes=6):
+        url = reverse('presupuesto:planes')+f'?anio={anio}&mes={mes}'
+        response = self.client.get(url)
+        data = {'revision':response.context['revision']}
+        for row in response.context['filas_plan']:
+            for field in row['form']:
+                if field.name == 'seleccionar':
+                    continue
+                data[field.html_name] = '' if field.value() is None else str(field.value())
+        return url,data
+
+    def test_planning_grid_all_concepts_save_multiple_rows_idempotent(self):
+        url,data = self.plan_payload()
+        self.assertIn(f'p{self.gasto.pk}-monto',data)
+        self.assertIn(f'p{self.ingreso.pk}-monto',data)
+        self.assertNotIn(f'p{self.ajeno.pk}-monto',data)
+        data.update({f'p{self.gasto.pk}-monto':'100',f'p{self.ingreso.pk}-monto':'200',
+                     f'p{self.ingreso.pk}-moneda':'USD',f'p{self.ingreso.pk}-tasa_cambio':'4000'})
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        self.assertEqual(PresupuestoMensual.objects.count(),2)
+        self.assertEqual(resumen(self.uno,2026,6)['previsto_ingreso'],800000)
+        url,data = self.plan_payload()
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        self.assertEqual(PresupuestoMensual.objects.count(),2)
+        self.assertEqual(resumen(self.uno,2026,6)['previsto_salida'],100)
+
+    def test_planning_mass_copy_selected_only_with_old_months_and_actuals_preserved(self):
+        PresupuestoMensual.objects.create(concepto=self.gasto,anio=2026,mes=5,monto=50)
+        PresupuestoMensual.objects.create(concepto=self.gasto,anio=2027,mes=1,monto=70)
+        PresupuestoMensual.objects.create(concepto=self.ahorro,anio=2026,mes=7,monto=80)
+        real = EjecucionMensual.objects.create(concepto=self.gasto,anio=2026,mes=7,monto=20,saldo_deuda=1000)
+        url,data = self.plan_payload()
+        data.update({f'p{self.gasto.pk}-monto':'300',f'p{self.gasto.pk}-seleccionar':'on',
+                     f'p{self.ingreso.pk}-monto':'500','replicar':'on'})
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        for month in range(6,13):
+            self.assertEqual(PresupuestoMensual.objects.get(concepto=self.gasto,anio=2026,mes=month).monto,300)
+        self.assertEqual(PresupuestoMensual.objects.get(concepto=self.gasto,mes=5).monto,50)
+        self.assertEqual(PresupuestoMensual.objects.get(concepto=self.gasto,anio=2027).monto,70)
+        self.assertEqual(PresupuestoMensual.objects.get(concepto=self.ahorro,mes=7).monto,80)
+        self.assertEqual(PresupuestoMensual.objects.filter(concepto=self.ingreso).count(),1)
+        real.refresh_from_db()
+        self.assertEqual(real.monto,20)
+        self.assertEqual(real.saldo_deuda,1000)
+
+    def test_planning_copy_unchanged_values_and_december_stops_at_year(self):
+        PresupuestoMensual.objects.create(concepto=self.gasto,anio=2026,mes=11,monto=100)
+        url,data = self.plan_payload(mes=11)
+        data.update({f'p{self.gasto.pk}-seleccionar':'on','replicar':'on'})
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        self.assertEqual(PresupuestoMensual.objects.filter(concepto=self.gasto).count(),2)
+        url,data = self.plan_payload(mes=12)
+        data.update({f'p{self.gasto.pk}-monto':'200',f'p{self.gasto.pk}-seleccionar':'on','replicar':'on'})
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        self.assertEqual(PresupuestoMensual.objects.get(mes=12).monto,200)
+        self.assertEqual(PresupuestoMensual.objects.filter(anio=2027).count(),0)
+
+    def test_planning_historical_inactive_visible_entire_year_and_editable(self):
+        self.gasto.activo=False
+        self.gasto.save()
+        EjecucionMensual.objects.create(concepto=self.gasto,anio=2026,mes=6,monto=100)
+        url,data = self.plan_payload(mes=1)
+        self.assertIn(f'p{self.gasto.pk}-monto',data)
+        data[f'p{self.gasto.pk}-monto']='120'
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        for month in [1,6,12]:
+            response=self.client.get(reverse('presupuesto:planes')+f'?anio=2026&mes={month}')
+            self.assertContains(response,self.gasto.nombre)
+            response=self.client.get(reverse('presupuesto:inicio')+f'?anio=2026&mes={month}')
+            self.assertContains(response,f'name="c{self.gasto.pk}-monto"')
+        annual=self.client.get(reverse('presupuesto:planes')+'?anio=2026&mes=0')
+        self.assertContains(annual,'Vista anual 2026')
+        self.assertContains(annual,self.gasto.nombre)
+        self.assertNotContains(self.client.get(reverse('presupuesto:planes')+'?anio=2027&mes=1'),self.gasto.nombre)
+
+    def test_planning_protected_delete_for_actual_new_and_legacy_but_past_edits_allowed(self):
+        for kind in ['monthly','legacy']:
+            month=6 if kind=='monthly' else 5
+            plan=PresupuestoMensual.objects.create(concepto=self.gasto,anio=2026,mes=month,monto=100)
+            if kind=='monthly':
+                EjecucionMensual.objects.create(concepto=self.gasto,anio=2026,mes=month,monto=0)
+            else:
+                Movimiento.objects.create(concepto=self.gasto,fecha=date(2026,month,1),monto=10)
+            delete=reverse('presupuesto:eliminar',args=['presupuesto',plan.pk])
+            self.assertEqual(self.client.get(delete).status_code,302)
+            self.assertEqual(self.client.post(delete).status_code,302)
+            self.assertTrue(PresupuestoMensual.objects.filter(pk=plan.pk).exists())
+            url,data=self.plan_payload(mes=month)
+            self.assertContains(self.client.get(url),'Protegido: con reales')
+            data[f'p{self.gasto.pk}-monto']='150'
+            self.assertEqual(self.client.post(url,data).status_code,302)
+            plan.refresh_from_db()
+            self.assertEqual(plan.monto,150)
+        disposable=PresupuestoMensual.objects.create(concepto=self.gasto,anio=2026,mes=4,monto=100)
+        self.client.post(reverse('presupuesto:eliminar',args=['presupuesto',disposable.pk]))
+        self.assertFalse(PresupuestoMensual.objects.filter(pk=disposable.pk).exists())
+        self.client.post(reverse('presupuesto:eliminar',args=['concepto',self.gasto.pk]))
+        self.assertTrue(Concepto.objects.filter(pk=self.gasto.pk).exists())
+
+    def test_planning_atomic_validation_stale_tabs_and_empty_copy(self):
+        url,data=self.plan_payload()
+        data[f'p{self.gasto.pk}-monto']='100'
+        data[f'p{self.ingreso.pk}-monto']='-1'
+        self.assertTrue(self.client.post(url,data).context['error_tabla'])
+        self.assertEqual(PresupuestoMensual.objects.count(),0)
+        url,data=self.plan_payload()
+        data['replicar']='on'
+        self.assertTrue(self.client.post(url,data).context['error_tabla'])
+        data[f'p{self.gasto.pk}-seleccionar']='on'
+        self.assertTrue(self.client.post(url,data).context['error_tabla'])
+        self.assertEqual(PresupuestoMensual.objects.count(),0)
+        PresupuestoMensual.objects.create(concepto=self.gasto,anio=2026,mes=6,monto=200)
+        self.assertEqual(self.client.post(url,data).status_code,409)
+        url,data=self.plan_payload()
+        data[f'p{self.gasto.pk}-monto']=''
+        self.assertTrue(self.client.post(url,data).context['error_tabla'])
+        self.assertEqual(PresupuestoMensual.objects.get().monto,200)
+
+    def test_planning_bulk_privacy_and_invalid_periods(self):
+        url,data=self.plan_payload()
+        self.client.force_login(self.dos)
+        self.assertEqual(self.client.post(url,data).status_code,409)
+        self.assertEqual(PresupuestoMensual.objects.count(),0)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(url).status_code,403)
+        self.assertEqual(self.client.post(url,data).status_code,403)
+        self.client.force_login(self.uno)
+        for query in ['?anio=2026&mes=0','?anio=2026&mes=13','?anio=bad&mes=6']:
+            self.assertEqual(self.client.post(reverse('presupuesto:planes')+query,{}).status_code,400)

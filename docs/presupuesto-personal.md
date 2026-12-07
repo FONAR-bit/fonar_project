@@ -11,11 +11,16 @@ valores ni saldos mensuales. No se importan los datos personales del Excel de re
    asignarles una de esas categorías. Solo conceptos de gasto con una categoría
    marcada participan en los KPI de deuda; los demás saldos se conservan, sin
    sumarse a dichos KPI. La clasificación es actual y se aplica también al historial.
-2. En **Planificación**, registrar importes COP o USD por concepto, año y mes.
-   Para USD indicar la TRM presupuestada (COP por dólar). El importe original y
-   esa TRM se conservan; el resumen usa su equivalente COP. Guardar nuevamente un
-   período reemplaza su importe. La casilla de repetición reemplaza los meses
-   restantes del mismo año, incluyendo el mes seleccionado.
+2. En **Planificación**, elegir año y mes y diligenciar una tabla con todos los
+   conceptos activos y los inactivos que tengan presupuesto o reales en ese año.
+   Cada fila permite importe, moneda COP/USD y TRM presupuestada. Guardar cambia
+   solo el mes seleccionado. Para copiar, marcar las filas en **Copiar**, activar
+   **¿Ajustar también los meses siguientes?** y confirmar la pregunta al guardar.
+   Se reemplazan importe, moneda y TRM de esas filas desde el mes elegido hasta
+   diciembre del mismo año. Las filas no seleccionadas que se hayan editado se
+   guardan solo en el mes elegido. No se modifican meses previos ni reales.
+   La copia funciona incluso si el valor de origen no cambió. La vista anual
+   permite abrir cualquier celda/mes, incluidos los anteriores, para corregirlo.
 3. Seleccionar año y mes. La tabla principal muestra todos los conceptos activos,
    el presupuesto del período y el total ejecutado ya alimentado. Escribir el
    valor total del mes en cada fila y pulsar **Guardar mes**. Guardar otra vez
@@ -46,8 +51,9 @@ valores ni saldos mensuales. No se importan los datos personales del Excel de re
    eliminarse desde la pantalla de Planificación, que permite editar importe, moneda y TRM.
 
 Los conceptos usados no pueden cambiar de tipo ni eliminarse. Pueden desactivarse
-conservando el historial: no aparecen como filas editables, pero sus valores
-siguen contando en los resúmenes. Las deudas con historial no pueden eliminarse.
+conservando el historial: cuando tengan presupuesto o reales de un año, siguen
+visibles y editables durante todos los meses de ese año, tanto en planificación
+como en la tabla principal. Un inactivo sin registros del año no se muestra. Las deudas con historial no pueden eliminarse.
 
 ### Compatibilidad con lo ya alimentado
 
@@ -103,7 +109,7 @@ cualquier consulta. Las pruebas no leen ni escriben en Railway. El servicio usa
 transacciones y bloqueo del usuario en PostgreSQL para serializar guardados; SQLite
 no verifica el comportamiento de esos bloqueos concurrentes.
 
-Validación de esta entrega: 42 pruebas automáticas, incluidos precarga mensual,
+Validación de esta entrega: 49 pruebas automáticas, incluidos precarga mensual,
 reemplazo, cero, doble guardado, aislamiento, moneda, conservación del historial,
 saldos manuales (cero/vacío/último mes/año), categorías privadas y su clasificación,
 filtro de KPI por concepto, análisis histórico y migración de saldos existentes,
@@ -171,3 +177,19 @@ reasignan conceptos que ya tengan categoría. Así se conservan los KPI anterior
 el socio puede después renombrar la categoría o reclasificar cada concepto.
 Las categorías asignadas no se eliminan hasta reasignar sus conceptos. Nada se
 registra en Django Admin ni se comparte con otros socios.
+
+## Planificación en tabla y protección del historial
+
+Las celdas vacías sin presupuesto no crean registros; cero sí es un importe
+válido. Para quitar un presupuesto existente se utiliza **Eliminar**: si tiene
+una ejecución mensual (incluso cero) o un movimiento anterior del mismo
+concepto/período, se bloquea la eliminación tanto por GET como por POST. Los
+importes con reales pueden editarse; los reales no cambian. Los conceptos con
+historial están protegidos por sus relaciones y en la lista se ofrece desactivar.
+
+La planificación valida todo el lote antes de guardar, exige presencia de todas
+las filas mostradas, controla revisión entre pestañas y serializa guardados por
+usuario. Se verifica importe y TRM de cada fila; una inválida no guarda nada.
+Copiar requiere filas seleccionadas con importe y la opción de repetición.
+La confirmación visual no inicia la copia si el socio cancela. Diciembre nunca
+se replica al año siguiente. Esta mejora no requiere nuevas migraciones.

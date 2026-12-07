@@ -5,6 +5,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -12,9 +13,9 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, EjecucionForm, DetalleForm, MESES
+from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, EjecucionForm, DetalleForm, FilaPlanForm, MESES
 from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto, ZERO
-from .services import resumen, movimientos_efectivos, analisis_deuda
+from .services import resumen, movimientos_efectivos, analisis_deuda, conceptos_del_anio, tiene_reales
 
 
 def revision_tabla(usuario):
@@ -36,9 +37,10 @@ def filas_mensuales(request, context):
     for m in movimientos_efectivos(request.user, anio, mes):
         anteriores.setdefault(m.concepto_id, []).append(m)
     filas = []
+    visibles = set(conceptos_del_anio(request.user, anio).values_list('pk', flat=True))
     for fila in context['filas']:
         concepto = fila['concepto']
-        if not concepto.activo:
+        if concepto.pk not in visibles:
             continue
         registros = anteriores.get(concepto.pk, [])
         bloqueada = False
@@ -242,7 +244,9 @@ def movimiento(request, pk=None):
 
 @privado
 @require_http_methods(['GET', 'POST'])
+@transaction.atomic
 def eliminar(request, tipo, pk):
+    get_user_model().objects.select_for_update().get(pk=request.user.pk)
     models = {'concepto': (Concepto, 'usuario'), 'detalle': (DetalleConcepto, 'usuario'), 'deuda': (Deuda, 'usuario'),
               'movimiento': (Movimiento, 'concepto__usuario'), 'presupuesto': (PresupuestoMensual, 'concepto__usuario')}
     if tipo not in models:
@@ -250,6 +254,9 @@ def eliminar(request, tipo, pk):
         raise Http404
     model, owner = models[tipo]
     obj = get_object_or_404(model, pk=pk, **{owner: request.user})
+    if tipo == 'presupuesto' and tiene_reales(obj.concepto, obj.anio, obj.mes):
+        messages.error(request, 'Este presupuesto tiene datos reales. Puedes editarlo, pero no eliminarlo.')
+        return redirect(f"{reverse('presupuesto:planes')}?anio={obj.anio}&mes={obj.mes}")
     if request.method == 'POST':
         try:
             obj.delete()
@@ -257,6 +264,8 @@ def eliminar(request, tipo, pk):
         except ProtectedError:
             messages.error(request, 'Tiene conceptos asociados. Reasígnalos antes de eliminar este Detalle 2.' if tipo == 'detalle'
                            else 'Tiene registros asociados. Puedes desactivar el concepto para conservar su historial.')
+        if tipo == 'presupuesto':
+            return redirect(f"{reverse('presupuesto:planes')}?anio={obj.anio}&mes={obj.mes}")
         return redirect({'concepto': 'presupuesto:conceptos', 'detalle': 'presupuesto:detalles', 'deuda': 'presupuesto:deudas',
                          'presupuesto': 'presupuesto:planes'}.get(tipo, 'presupuesto:inicio'))
     return render(request, 'presupuesto/eliminar.html', {'objeto': obj, 'tipo': tipo})
@@ -269,10 +278,82 @@ def configuracion(request, seccion):
         return redirect('presupuesto:inicio')
     context = periodo(request)
     context['seccion'] = seccion
-    context['conceptos'] = Concepto.objects.filter(usuario=request.user).select_related('detalle')
+    context['conceptos'] = Concepto.objects.filter(usuario=request.user).select_related('detalle').annotate(
+        tiene_reales=Exists(EjecucionMensual.objects.filter(concepto_id=OuterRef('pk')))
+        | Exists(Movimiento.objects.filter(concepto_id=OuterRef('pk'))))
     context['detalles'] = DetalleConcepto.objects.filter(usuario=request.user)
     context['deudas'] = Deuda.objects.filter(usuario=request.user)
     context['planes'] = PresupuestoMensual.objects.filter(concepto__usuario=request.user, anio=context['anio']).select_related('concepto').order_by('mes', 'concepto__nombre')
     if context['mes']:
         context['planes'] = context['planes'].filter(mes=context['mes'])
     return render(request, 'presupuesto/configuracion.html', context)
+
+
+@privado
+@require_http_methods(['GET', 'POST'])
+@transaction.atomic
+def planificacion_tabla(request):
+    context = periodo(request)
+    context['seccion'] = 'planes'
+    if request.method == 'POST':
+        from django.http import HttpResponseBadRequest
+        try:
+            if (int(request.GET.get('anio', 0)) != context['anio']
+                    or int(request.GET.get('mes', 0)) != context['mes'] or not context['mes']):
+                return HttpResponseBadRequest('Selecciona un año y un mes válidos.')
+        except (ValueError, TypeError):
+            return HttpResponseBadRequest('Período inválido.')
+        get_user_model().objects.select_for_update().get(pk=request.user.pk)
+    conceptos = list(conceptos_del_anio(request.user, context['anio']))
+    planes = list(PresupuestoMensual.objects.filter(concepto__usuario=request.user, anio=context['anio']))
+    mapa = {(p.concepto_id, p.mes): p for p in planes}
+    context['revision'] = revision_tabla(request.user)
+    context['replicar'] = request.POST.get('replicar') == 'on'
+    filas = []
+    for c in conceptos:
+        plan = mapa.get((c.pk, context['mes']))
+        initial = {name: getattr(plan, name) for name in ['monto', 'moneda', 'tasa_cambio']} if plan else {'moneda': 'COP', 'tasa_cambio': 1}
+        form = FilaPlanForm(request.POST if request.method == 'POST' else None,
+                            concepto=c, initial=initial, prefix=f'p{c.pk}')
+        filas.append({'concepto': c, 'plan': plan, 'form': form,
+                      'reales': tiene_reales(c, context['anio'], context['mes']) if context['mes'] else False,
+                      'anual': [mapa.get((c.pk, numero)) for numero in range(1, 13)]})
+    context['filas_plan'] = filas
+    status = 200
+    if request.method == 'POST':
+        validas = [f['form'].is_valid() for f in filas]
+        if request.POST.get('revision') != context['revision']:
+            context['error_tabla'] = 'La información cambió en otra pestaña. Recarga antes de guardar.'
+            context['revision'] = request.POST.get('revision', '')
+            status = 409
+        elif all(validas):
+            seleccionadas = [f for f in filas if f['form'].cleaned_data['seleccionar']]
+            if context['replicar'] and not seleccionadas:
+                context['error_tabla'] = 'Selecciona los conceptos que deseas copiar a los meses siguientes.'
+            for fila in filas:
+                data = fila['form'].cleaned_data
+                if data['monto'] is None and (fila['plan'] or (context['replicar'] and data['seleccionar'])):
+                    fila['form'].add_error('monto', 'Indica un importe, incluido 0. Para quitar un presupuesto sin reales utiliza Eliminar.')
+            if not context.get('error_tabla') and not any(f['form'].errors for f in filas):
+                guardados = 0
+                for fila in filas:
+                    data, plan = fila['form'].cleaned_data, fila['plan']
+                    if data['monto'] is None:
+                        continue
+                    valores = {name: data[name] for name in ['monto', 'moneda', 'tasa_cambio']}
+                    cambio = plan is None or any(getattr(plan, name) != value for name, value in valores.items())
+                    copiar = context['replicar'] and data['seleccionar']
+                    if not cambio and not copiar:
+                        continue
+                    meses = range(context['mes'], 13) if copiar else [context['mes']]
+                    for numero in meses:
+                        PresupuestoMensual.objects.update_or_create(concepto=fila['concepto'],
+                            anio=context['anio'], mes=numero, defaults=valores)
+                        guardados += 1
+                messages.success(request, f'Presupuesto guardado: {guardados} valores actualizados. Los datos reales se conservan.')
+                return redirect(f"{reverse('presupuesto:planes')}?anio={context['anio']}&mes={context['mes']}")
+            if not context.get('error_tabla'):
+                context['error_tabla'] = 'Revisa los campos señalados. No se guardó ninguna fila.'
+        else:
+            context['error_tabla'] = 'Revisa los campos señalados. No se guardó ninguna fila.'
+    return render(request, 'presupuesto/planificacion_tabla.html', context, status=status)

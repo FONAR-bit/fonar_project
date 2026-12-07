@@ -1,0 +1,71 @@
+{% extends 'fonar/base.html' %}
+{% load l10n %}
+{% block title %}Planificación del presupuesto · FONAR{% endblock %}
+{% block content %}
+<div class="pb-5">
+  {% include 'presupuesto/navegacion.html' %}
+  <div class="d-flex flex-wrap justify-content-between gap-2"><h1 class="h3">Planificación del presupuesto</h1><a href="{% url 'presupuesto:concepto_nuevo' %}" class="btn btn-outline-primary">Nuevo concepto</a></div>
+  <p class="text-secondary">Elige un mes y diligencia todos tus conceptos en una tabla. Puedes corregir meses anteriores. Los inactivos con historial de este año se conservan visibles.</p>
+  {% for message in messages %}<div class="alert {% if message.tags == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="alert">{{ message }}</div>{% endfor %}
+  <form method="get" class="d-flex flex-wrap gap-2 align-items-end my-3">
+    <div><label for="anio" class="form-label">Año</label><input class="form-control" type="number" name="anio" id="anio" min="2000" max="2100" value="{{ anio }}" required></div>
+    <div><label for="mes" class="form-label">Mes</label><select class="form-select" name="mes" id="mes"><option value="0" {% if mes == 0 %}selected{% endif %}>Vista anual</option>{% for n,nombre in meses %}<option value="{{ n }}" {% if mes == n %}selected{% endif %}>{{ nombre }}</option>{% endfor %}</select></div><button class="btn btn-primary">Consultar</button>
+  </form>
+  {% if error_tabla %}<div class="alert alert-danger" role="alert">{{ error_tabla }} <a href="?anio={{ anio }}&mes={{ mes }}">Recargar mes</a></div>{% endif %}
+  {% if mes %}
+  <form method="post" action="?anio={{ anio }}&mes={{ mes }}" id="plan-tabla">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
+    <h2 class="h5">{{ periodo_nombre }} {{ anio }}</h2>
+    <div class="table-responsive"><table class="table table-striped align-middle plan-grid"><thead><tr><th><input type="checkbox" id="seleccionar-todos" class="form-check-input" aria-label="Seleccionar todos los conceptos para copiar"> Copiar</th><th>Concepto</th><th>Tipo / Detalle 2</th><th>Presupuesto original</th><th>Moneda</th><th>TRM presupuestada</th><th>Presupuesto COP</th><th>Eliminar</th></tr></thead><tbody>
+      {% for fila in filas_plan %}<tr id="fila-c{{ fila.concepto.pk }}" data-plan-row>
+        <td>{{ fila.form.presente }}{{ fila.form.seleccionar }}</td>
+        <td><strong>{{ fila.concepto.nombre }}</strong>{% if not fila.concepto.activo %}<div><span class="badge text-bg-secondary">Histórico · inactivo</span></div>{% endif %}
+          {% for field in fila.form %}{% for error in field.errors %}<div class="text-danger small" role="alert">{{ field.label }}: {{ error }}</div>{% endfor %}{% endfor %}
+        </td>
+        <td>{{ fila.concepto.get_tipo_display }}<div class="small text-secondary">{{ fila.concepto.detalle.nombre|default:"Sin Detalle 2" }}</div></td>
+        <td>{{ fila.form.monto }}</td><td>{{ fila.form.moneda }}</td><td>{{ fila.form.tasa_cambio }}</td><td class="text-nowrap" data-plan-cop>{% if fila.plan %}${{ fila.plan.valor_cop|floatformat:"2g" }}{% else %}Sin presupuesto{% endif %}</td>
+        <td>{% if fila.plan %}{% if fila.reales %}<span class="small text-secondary" title="Puedes editar el importe, pero no eliminarlo porque tiene datos reales.">Protegido: con reales</span>{% else %}<a href="{% url 'presupuesto:eliminar' 'presupuesto' fila.plan.pk %}" class="text-danger">Eliminar</a>{% endif %}{% else %}—{% endif %}</td>
+      </tr>{% empty %}<tr><td colspan="8">Crea un concepto para empezar a planificar.</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if filas_plan %}
+    {% if mes < 12 %}<div class="border rounded p-3 bg-light my-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="replicar" id="replicar" {% if replicar %}checked{% endif %}><label class="form-check-label" for="replicar"><strong>¿Ajustar también los meses siguientes?</strong></label></div><p class="small text-secondary mt-1 mb-0">Copia el valor, moneda y TRM de las filas marcadas en «Copiar» desde {{ periodo_nombre }} hasta diciembre de {{ anio }}, reemplazando sus presupuestos. Al editar una fila se marca automáticamente; puedes desmarcarla. Los datos reales y meses anteriores se conservan.</p></div>{% endif %}
+    <button class="btn btn-primary" type="submit">Guardar presupuesto del mes</button>
+    {% endif %}
+    <p class="small text-secondary mt-3">Sin marcar la opción de meses siguientes, guardas únicamente los cambios del mes seleccionado. Un campo vacío sin presupuesto queda sin crear; para quitar un importe existente utiliza Eliminar. Cero es un presupuesto válido. Las filas con datos reales se pueden corregir, pero no eliminar.</p>
+  </form>
+  {% else %}
+  <h2 class="h5">Vista anual {{ anio }}</h2><p class="small text-secondary">Pulsa el importe de cualquier mes para editarlo. «Sin presupuesto» se diferencia de un importe cero.</p>
+  <div class="table-responsive"><table class="table table-striped"><thead><tr><th>Concepto</th>{% for n,nombre in meses %}<th>{{ nombre }}</th>{% endfor %}</tr></thead><tbody>{% for fila in filas_plan %}<tr><td class="text-nowrap">{{ fila.concepto.nombre }}{% if not fila.concepto.activo %}<span class="badge text-bg-secondary">Inactivo</span>{% endif %}</td>{% for p in fila.anual %}<td class="text-nowrap"><a href="?anio={{ anio }}&mes={{ forloop.counter }}#fila-c{{ fila.concepto.pk }}">{% if p %}{{ p.moneda }} {{ p.monto|floatformat:"2g" }}{% if p.moneda == 'USD' %}<div class="small text-secondary">COP {{ p.valor_cop|floatformat:"2g" }}</div>{% endif %}{% else %}Sin presupuesto{% endif %}</a></td>{% endfor %}</tr>{% empty %}<tr><td colspan="13">Sin conceptos para este año.</td></tr>{% endfor %}</tbody></table></div>
+  {% endif %}
+</div>
+<style>.plan-grid input[type=number]{min-width:140px}.plan-grid select{min-width:100px}</style>
+{% if mes %}<script>
+(() => {
+  const form = document.getElementById('plan-tabla');
+  if (!form) return;
+  const fmt = new Intl.NumberFormat('es-CO', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const actualizar = (row, monedaCambio=false) => {
+    const field = suffix => row.querySelector(`[name$="-${suffix}"]`);
+    const usd = field('moneda').value === 'USD';
+    const trm = field('tasa_cambio');
+    if(monedaCambio && usd) trm.value = '';
+    if(!usd) trm.value = '1';
+    trm.readOnly = !usd;
+    trm.required = usd && field('monto').value !== '';
+    const output = row.querySelector('[data-plan-cop]');
+    output.textContent = field('monto').value === '' ? 'Sin presupuesto' : usd && !(Number(trm.value)>0) ? 'Ingresa TRM' : '$'+fmt.format(Number(field('monto').value)*(usd ? Number(trm.value) : 1));
+  };
+  form.querySelectorAll('[data-plan-row]').forEach(row => actualizar(row));
+  form.addEventListener('input', event => {
+    const row = event.target.closest('[data-plan-row]');
+    if (!row) return;
+    if(!event.target.name.endsWith('-seleccionar')) row.querySelector('[name$="-seleccionar"]').checked = true;
+    actualizar(row,event.target.name.endsWith('-moneda'));
+  });
+  const todos = document.getElementById('seleccionar-todos');
+  if(todos) todos.addEventListener('change',()=>form.querySelectorAll('[name$="-seleccionar"]').forEach(input=>input.checked=todos.checked));
+  form.addEventListener('submit', event => {
+    if(document.getElementById('replicar')?.checked && !window.confirm('¿Ajustar los valores de los conceptos seleccionados para los meses siguientes hasta diciembre de {{ anio }}? Se reemplazarán sus presupuestos, sin modificar meses anteriores ni datos reales.')) event.preventDefault();
+  });
+})();
+</script>{% endif %}
+{% endblock %}

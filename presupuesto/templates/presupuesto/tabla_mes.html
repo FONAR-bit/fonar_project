@@ -1,7 +1,7 @@
 {% load humanize l10n %}
 <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
   <div><h2 class="h4 mb-1">Valores de {{ periodo_nombre }} {{ anio }}</h2><p class="small text-secondary mb-0">Una fila por concepto activo. Modifica su total mensual y pulsa Guardar mes.</p></div>
-  <a class="btn btn-outline-primary btn-sm align-self-start" href="{% url 'presupuesto:planificar' %}?anio={{ anio }}&mes={{ mes }}{% if concepto_id %}&concepto={{ concepto_id }}{% endif %}">Ajustar presupuesto</a>
+  <a class="btn btn-outline-primary btn-sm align-self-start" href="{% url 'presupuesto:planes' %}?anio={{ anio }}&mes={{ mes }}{% if concepto_id %}&concepto={{ concepto_id }}{% endif %}">Ajustar presupuesto</a>
 </div>
 {% if error_tabla %}<div class="alert alert-danger" role="alert">{{ error_tabla }} <a href="?anio={{ anio }}&mes={{ mes }}{% if concepto_id %}&concepto={{ concepto_id }}{% endif %}">Recargar mes</a></div>{% endif %}
 <form method="post" action="?anio={{ anio }}&mes={{ mes }}{% if concepto_id %}&concepto={{ concepto_id }}{% endif %}#comparacion" id="tabla-mensual">
@@ -11,7 +11,7 @@
     <thead class="table-light"><tr><th>Concepto</th><th>Tipo</th><th>Detalle 2</th><th class="amount">Presupuesto COP</th><th>Valor del mes</th><th>Moneda</th><th>TRM COP/USD</th><th class="amount">Neto COP</th><th class="amount">Diferencia COP</th><th>Abono capital COP</th><th>Intereses COP</th><th class="amount">Saldo al mes COP</th><th>Detalle</th></tr></thead>
     <tbody>{% for fila in tabla_mes %}
       <tr data-fila-mensual data-tipo="{{ fila.concepto.tipo }}" data-presupuesto="{{ fila.previsto|unlocalize }}">
-        <td class="concept-name"><strong>{{ fila.concepto.nombre }}</strong>{% if fila.consolidada %}<div class="small text-secondary">Total anterior consolidado</div>{% endif %}{{ fila.form.presente }}
+        <td class="concept-name"><strong>{{ fila.concepto.nombre }}</strong>{% if not fila.concepto.activo %}<div class="small text-secondary">Histórico · inactivo</div>{% endif %}{% if fila.consolidada %}<div class="small text-secondary">Total anterior consolidado</div>{% endif %}{{ fila.form.presente }}
           {% if fila.form.errors %}<div class="text-danger small" role="alert">{% for field in fila.form %}{% for error in field.errors %}<div>{{ field.label }}: {{ error }}</div>{% endfor %}{% endfor %}{{ fila.form.non_field_errors }}</div>{% endif %}
         </td><td>{{ fila.concepto.get_tipo_display }}</td><td>{{ fila.concepto.detalle.nombre|default:"—" }}{% if fila.concepto.tipo == 'gasto' and fila.concepto.detalle.suma_deuda %}<div class="small text-secondary">Suma a deuda</div>{% endif %}</td><td class="amount">${{ fila.previsto|floatformat:"2g" }}{% if fila.plan_original.moneda == 'USD' %}<div class="small text-secondary">USD {{ fila.plan_original.monto|floatformat:"2g" }}<br>TRM {{ fila.plan_original.tasa_cambio|floatformat:"2g" }}</div>{% endif %}</td>
         {% if fila.bloqueada %}
@@ -32,7 +32,7 @@
   </table></div>
   {% if tabla_mes %}<div class="d-flex flex-wrap align-items-center gap-3 mt-3"><button type="submit" class="btn btn-primary">Guardar mes</button><small class="text-secondary">Guardar reemplaza los valores; no suma nuevos registros. Vaciar un valor guarda cero; vaciar un saldo lo deja sin informar.</small></div>{% endif %}
 </form>
-<p class="small text-secondary mt-3">Diferencia = presupuesto − neto ejecutado. Los indicadores y los saldos reflejan lo guardado y se actualizan al guardar el mes. El saldo al mes se ingresa manualmente en COP: vacío significa sin informar y 0 significa deuda pagada. Los KPI de deuda incluyen solo categorías Detalle 2 marcadas como deuda de capital. La tarjeta suma sus saldos del mes más reciente con información, sin acumular meses. Los conceptos inactivos conservan sus datos y siguen contando en el resumen.</p>
+<p class="small text-secondary mt-3">Diferencia = presupuesto − neto ejecutado. Los indicadores y los saldos reflejan lo guardado y se actualizan al guardar el mes. El saldo al mes se ingresa manualmente en COP: vacío significa sin informar y 0 significa deuda pagada. Los KPI de deuda incluyen solo categorías Detalle 2 marcadas como deuda de capital. La tarjeta suma sus saldos del mes más reciente con información, sin acumular meses. Los conceptos inactivos con historial de este año se conservan visibles en todos sus meses.</p>
 <div class="rounded bg-light p-3 small">Presupuesto de salidas: <strong>${{ previsto_salida|floatformat:"2g" }}</strong> · Salidas guardadas: <strong>${{ salidas|floatformat:"2g" }}</strong> · Diferencia: <strong>${{ diferencia_salidas|floatformat:"2g" }}</strong></div>
 <style>
   .monthly-grid{min-width:1550px;font-size:.9rem}

@@ -1,6 +1,21 @@
 from decimal import Decimal
+from django.db.models import Q
 
 from .models import Concepto, Movimiento, PresupuestoMensual, EjecucionMensual
+
+
+def conceptos_del_anio(usuario, anio):
+    return Concepto.objects.filter(usuario=usuario).filter(
+        Q(activo=True)
+        | Q(pk__in=PresupuestoMensual.objects.filter(anio=anio).values('concepto_id'))
+        | Q(pk__in=EjecucionMensual.objects.filter(anio=anio).values('concepto_id'))
+        | Q(pk__in=Movimiento.objects.filter(fecha__year=anio).values('concepto_id'))
+    ).select_related('detalle')
+
+
+def tiene_reales(concepto, anio, mes):
+    return (EjecucionMensual.objects.filter(concepto=concepto, anio=anio, mes=mes).exists()
+            or Movimiento.objects.filter(concepto=concepto, fecha__year=anio, fecha__month=mes).exists())
 
 
 def movimientos_efectivos(usuario, anio=None, mes=None):
@@ -18,7 +33,7 @@ def movimientos_efectivos(usuario, anio=None, mes=None):
 
 
 def resumen(usuario, anio, mes, concepto_id=None):
-    conceptos_qs = Concepto.objects.filter(usuario=usuario).select_related('detalle')
+    conceptos_qs = conceptos_del_anio(usuario, anio)
     previstos = PresupuestoMensual.objects.filter(concepto__usuario=usuario, anio=anio)
     movimientos = movimientos_efectivos(usuario, anio, mes)
     if concepto_id:

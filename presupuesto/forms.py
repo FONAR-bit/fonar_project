@@ -74,6 +74,29 @@ class PresupuestoForm(forms.Form):
         return data
 
 
+class FilaPlanForm(forms.Form):
+    presente = forms.CharField(widget=forms.HiddenInput, initial='1')
+    seleccionar = forms.BooleanField(required=False, label='Copiar a meses siguientes')
+    monto = forms.DecimalField(required=False, max_digits=16, decimal_places=2, min_value=0, label='Presupuesto')
+    moneda = forms.ChoiceField(choices=[('COP', 'COP'), ('USD', 'USD')], initial='COP')
+    tasa_cambio = forms.DecimalField(required=False, max_digits=12, decimal_places=6,
+                                    min_value=Decimal('0.000001'), label='TRM presupuestada')
+
+    def __init__(self, *args, concepto, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, field in self.fields.items():
+            field.widget.attrs['class'] = 'form-check-input' if name == 'seleccionar' else 'form-select' if name == 'moneda' else 'form-control'
+            field.widget.attrs['aria-label'] = f'{concepto.nombre}: {field.label or name}'
+
+    def clean(self):
+        data = super().clean()
+        if data.get('moneda') == 'COP':
+            data['tasa_cambio'] = Decimal('1')
+        elif data.get('monto') is not None and data.get('moneda') == 'USD' and not data.get('tasa_cambio') and 'tasa_cambio' not in self.errors:
+            self.add_error('tasa_cambio', 'Indica una TRM positiva para USD.')
+        return data
+
+
 class DeudaForm(StyledForm):
     class Meta:
         model = Deuda
