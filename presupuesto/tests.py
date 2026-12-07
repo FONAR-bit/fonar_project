@@ -6,8 +6,8 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, Client
 from django.urls import reverse
 
-from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual
-from .services import resumen
+from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto
+from .services import resumen, analisis_deuda
 
 
 class PresupuestoTests(TestCase):
@@ -16,8 +16,9 @@ class PresupuestoTests(TestCase):
         cls.uno = get_user_model().objects.create_user(username='socio_uno', password='prueba')
         cls.dos = get_user_model().objects.create_user(username='socio_dos', password='prueba')
         cls.admin = get_user_model().objects.create_superuser(username='admin_test', password='prueba', email='test@example.com')
+        cls.detalle_deuda = DetalleConcepto.objects.create(usuario=cls.uno, nombre='Créditos bancarios', suma_deuda=True)
         cls.ingreso = Concepto.objects.create(usuario=cls.uno, nombre='Salario privado', tipo='ingreso')
-        cls.gasto = Concepto.objects.create(usuario=cls.uno, nombre='Vivienda privada', tipo='gasto')
+        cls.gasto = Concepto.objects.create(usuario=cls.uno, nombre='Vivienda privada', tipo='gasto', detalle=cls.detalle_deuda)
         cls.ahorro = Concepto.objects.create(usuario=cls.uno, nombre='Meta privada', tipo='ahorro')
         cls.ajeno = Concepto.objects.create(usuario=cls.dos, nombre='Concepto ajeno', tipo='gasto')
         cls.deuda = Deuda.objects.create(usuario=cls.uno, nombre='Deuda privada', fecha_inicial=date(2026, 1, 1), saldo_inicial=1000)
@@ -36,7 +37,7 @@ class PresupuestoTests(TestCase):
         response = self.client.get(reverse('presupuesto:inicio'))
         self.assertContains(response, 'Mi presupuesto')
         self.assertEqual(Movimiento.objects.count(), 0)
-        for model in [Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual]:
+        for model in [Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto]:
             self.assertNotIn(model, admin.site._registry)
 
     def test_anonymous_redirected(self):
@@ -318,7 +319,7 @@ class PresupuestoTests(TestCase):
         self.assertEqual(EjecucionMensual.objects.get(mes=6).saldo_deuda, 12000000)
 
     def test_monthly_balances_sum_only_latest_snapshot_and_cross_year(self):
-        other = Concepto.objects.create(usuario=self.uno, nombre='Otro banco', tipo='gasto')
+        other = Concepto.objects.create(usuario=self.uno, nombre='Otro banco', tipo='gasto', detalle=self.detalle_deuda)
         EjecucionMensual.objects.create(concepto=self.gasto, anio=2026, mes=12, saldo_deuda=1000)
         EjecucionMensual.objects.create(concepto=other, anio=2026, mes=12, saldo_deuda=2000)
         self.assertEqual(resumen(self.uno, 2026, 0)['deuda_total'], 3000)
@@ -528,3 +529,135 @@ class PresupuestoTests(TestCase):
             parser.feed(page.content.decode())
             self.assertIn(gasto_color,parser.colors['gasto'])
             self.assertIn(ingreso_color,parser.colors['ingreso'])
+
+    def test_detalle_crud_owner_duplicates_and_protected_delete(self):
+        url = reverse('presupuesto:detalle_nuevo')
+        payload = {'nombre':'Servicios públicos', 'suma_deuda':'', 'usuario':self.dos.pk}
+        self.assertEqual(self.client.post(url,payload).status_code,302)
+        detalle = DetalleConcepto.objects.get(nombre='Servicios públicos')
+        self.assertEqual(detalle.usuario,self.uno)
+        self.assertFalse(detalle.suma_deuda)
+        response = self.client.post(url,payload)
+        self.assertTrue(response.context['form'].errors)
+        # El mismo nombre sí puede existir para otro socio.
+        self.client.force_login(self.dos)
+        self.assertEqual(self.client.post(url,payload).status_code,302)
+        edit = reverse('presupuesto:detalle_editar',args=[detalle.pk])
+        self.assertEqual(self.client.get(edit).status_code,404)
+        self.assertEqual(self.client.post(edit,payload).status_code,404)
+        self.assertEqual(self.client.post(reverse('presupuesto:eliminar',args=['detalle',detalle.pk])).status_code,404)
+        self.client.force_login(self.uno)
+        self.gasto.detalle = detalle
+        self.gasto.save()
+        self.client.post(reverse('presupuesto:eliminar',args=['detalle',detalle.pk]))
+        self.assertTrue(DetalleConcepto.objects.filter(pk=detalle.pk).exists())
+        self.assertEqual(self.client.post(edit,{'nombre':'Servicios públicos','suma_deuda':'on'}).status_code,302)
+        detalle.refresh_from_db()
+        self.assertTrue(detalle.suma_deuda)
+
+    def test_concepto_accepts_only_own_detalle(self):
+        ajeno = DetalleConcepto.objects.create(usuario=self.dos,nombre='Categoría secreta',suma_deuda=True)
+        url = reverse('presupuesto:concepto_editar',args=[self.gasto.pk])
+        data = {'nombre':self.gasto.nombre,'tipo':'gasto','activo':'on','detalle':ajeno.pk}
+        response = self.client.post(url,data)
+        self.assertTrue(response.context['form'].errors)
+        self.assertNotContains(self.client.get(url),'Categoría secreta')
+        self.gasto.refresh_from_db()
+        self.assertEqual(self.gasto.detalle,self.detalle_deuda)
+        data['detalle'] = self.detalle_deuda.pk
+        self.assertEqual(self.client.post(url,data).status_code,302)
+
+    def test_only_marked_categories_count_in_latest_debt_and_history(self):
+        no_deuda = DetalleConcepto.objects.create(usuario=self.uno,nombre='Servicios',suma_deuda=False)
+        servicio = Concepto.objects.create(usuario=self.uno,nombre='Luz',tipo='gasto',detalle=no_deuda)
+        sin_detalle = Concepto.objects.create(usuario=self.uno,nombre='Otro gasto',tipo='gasto')
+        EjecucionMensual.objects.create(concepto=self.gasto,anio=2026,mes=6,saldo_deuda=1000)
+        EjecucionMensual.objects.create(concepto=servicio,anio=2026,mes=7,saldo_deuda=500)
+        EjecucionMensual.objects.create(concepto=sin_detalle,anio=2026,mes=8,saldo_deuda=9999)
+        info = resumen(self.uno,2026,6)
+        self.assertEqual(info['deuda_total'],1000)
+        self.assertEqual(info['deuda_periodo'],'06/2026')
+        self.assertEqual(analisis_deuda(self.uno,2026,7)['informados'],0)
+        no_deuda.suma_deuda = True
+        no_deuda.save()
+        self.assertEqual(resumen(self.uno,2026,0)['deuda_total'],500)
+        self.assertEqual(analisis_deuda(self.uno,2026,7)['total'],500)
+        no_deuda.suma_deuda = False
+        no_deuda.save()
+        self.assertEqual(resumen(self.uno,2026,0)['deuda_total'],1000)
+
+    def test_kpi_concept_filter_and_partial_month_save(self):
+        PresupuestoMensual.objects.create(concepto=self.gasto,anio=2026,mes=6,monto=100)
+        PresupuestoMensual.objects.create(concepto=self.ingreso,anio=2026,mes=6,monto=200)
+        EjecucionMensual.objects.create(concepto=self.gasto,anio=2026,mes=6,monto=80,saldo_deuda=1000)
+        EjecucionMensual.objects.create(concepto=self.ingreso,anio=2026,mes=6,monto=220)
+        url = reverse('presupuesto:inicio')+f'?anio=2026&mes=6&concepto={self.gasto.pk}'
+        response = self.client.get(url)
+        self.assertEqual(response.context['salidas'],80)
+        self.assertEqual(response.context['previsto_salida'],100)
+        self.assertEqual(response.context['diferencia_salidas'],20)
+        self.assertEqual(response.context['totales']['ingreso'],0)
+        self.assertEqual(len(response.context['tabla_mes']),1)
+        form = response.context['tabla_mes'][0]['form']
+        data = {field.html_name: '' if field.value() is None else str(field.value()) for field in form}
+        data['revision'] = response.context['revision']
+        data[f'c{self.gasto.pk}-monto'] = '90'
+        saved = self.client.post(url,data)
+        self.assertEqual(saved.status_code,302)
+        self.assertIn(f'concepto={self.gasto.pk}',saved.url)
+        self.assertEqual(EjecucionMensual.objects.get(concepto=self.ingreso).monto,220)
+        self.assertEqual(resumen(self.uno,2026,6,self.gasto.pk)['salidas'],90)
+        for identifier in [str(self.ajeno.pk),'bad','-1']:
+            foreign = reverse('presupuesto:inicio')+f'?concepto={identifier}'
+            self.assertEqual(self.client.get(foreign).status_code,404)
+            self.assertEqual(self.client.post(foreign,{}).status_code,404)
+
+    def test_debt_analysis_month_movement_year_boundary_missing_and_zero(self):
+        for year,month,saldo in [(2026,12,1200),(2027,1,1000),(2027,3,0)]:
+            EjecucionMensual.objects.create(concepto=self.gasto,anio=year,mes=month,saldo_deuda=saldo)
+        info = analisis_deuda(self.uno,2027,1)
+        self.assertEqual(info['total'],1000)
+        self.assertEqual(info['filas'][0]['anterior'],1200)
+        self.assertEqual(info['filas'][0]['cambio'],-200)
+        self.assertIsNone(info['evolucion'][1]['total'])
+        self.assertEqual(info['evolucion'][2]['total'],0)
+        self.assertEqual(analisis_deuda(self.uno,2027,0)['mes'],3)
+        url = reverse('presupuesto:inicio')+f'?anio=2027&mes=1&concepto={self.gasto.pk}'
+        response = self.client.get(url)
+        self.assertIn('anio=2026&mes=12',response.context['deuda_prev'])
+        self.assertIn(f'concepto={self.gasto.pk}',response.context['deuda_next'])
+        self.assertEqual(response.context['analisis_deuda']['total'],1000)
+        self.assertEqual(response.context['deuda_total'],0)  # La última foto es marzo.
+        self.assertContains(response,'Deuda de capital por concepto')
+
+    def test_new_category_routes_block_admin_third_party_and_anonymous(self):
+        routes = [('detalles',[]),('detalle_nuevo',[]),('detalle_editar',[self.detalle_deuda.pk]),
+                  ('eliminar',['detalle',self.detalle_deuda.pk])]
+        tercero = get_user_model().objects.create_user(username='tercero_detalles',tipo_usuario='tercero')
+        for user in [self.admin,tercero]:
+            self.client.force_login(user)
+            for name,args in routes:
+                for method in ['get','post']:
+                    self.assertEqual(getattr(self.client,method)(reverse('presupuesto:'+name,args=args)).status_code,403)
+        self.client.logout()
+        for name,args in routes:
+            self.assertEqual(self.client.get(reverse('presupuesto:'+name,args=args)).status_code,302)
+
+    def test_existing_balance_classification_migration_is_scoped_and_idempotent(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+        from django.apps import apps
+        from django.db import connection
+        old = Concepto.objects.create(usuario=self.uno,nombre='Crédito existente',tipo='gasto')
+        EjecucionMensual.objects.create(concepto=old,anio=2026,mes=6,saldo_deuda=2000)
+        EjecucionMensual.objects.create(concepto=self.ajeno,anio=2026,mes=6,saldo_deuda=3000)
+        forward = import_module('presupuesto.migrations.0006_clasificar_saldos_existentes').clasificar_saldos
+        forward(apps,SimpleNamespace(connection=connection))
+        forward(apps,SimpleNamespace(connection=connection))
+        old.refresh_from_db()
+        self.ajeno.refresh_from_db()
+        self.assertTrue(old.detalle.suma_deuda)
+        self.assertEqual(old.detalle.usuario,self.uno)
+        self.assertEqual(self.ajeno.detalle.usuario,self.dos)
+        self.assertEqual(DetalleConcepto.objects.filter(usuario=self.uno,nombre='Deudas de capital').count(),1)
+        self.assertEqual(resumen(self.uno,2026,6)['deuda_total'],2000)

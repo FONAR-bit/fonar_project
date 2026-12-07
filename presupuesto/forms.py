@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Concepto, Deuda, Movimiento, EjecucionMensual
+from .models import Concepto, Deuda, Movimiento, EjecucionMensual, DetalleConcepto
 
 MESES = [(1, 'Enero'), (2, 'Febrero'), (3, 'Marzo'), (4, 'Abril'), (5, 'Mayo'), (6, 'Junio'), (7, 'Julio'), (8, 'Agosto'), (9, 'Septiembre'), (10, 'Octubre'), (11, 'Noviembre'), (12, 'Diciembre')]
 
@@ -19,7 +19,31 @@ class StyledForm(forms.ModelForm):
 class ConceptoForm(StyledForm):
     class Meta:
         model = Concepto
-        fields = ['nombre', 'tipo', 'activo']
+        fields = ['nombre', 'tipo', 'detalle', 'activo']
+        help_texts = {'detalle': 'Categoría propia, por ejemplo Créditos bancarios o Servicios públicos. Su configuración determina si cuenta como deuda de capital.'}
+
+    def __init__(self, *args, usuario, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['detalle'].queryset = DetalleConcepto.objects.filter(usuario=usuario)
+
+    def clean_nombre(self):
+        nombre = self.cleaned_data['nombre']
+        if Concepto.objects.filter(usuario_id=self.instance.usuario_id, nombre=nombre).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError('Ya tienes un concepto con este nombre.')
+        return nombre
+
+
+class DetalleForm(StyledForm):
+    class Meta:
+        model = DetalleConcepto
+        fields = ['nombre', 'suma_deuda']
+        help_texts = {'suma_deuda': 'Los saldos mensuales de los conceptos de gasto de esta categoría se incluirán en los KPI de deuda. Cambiar esta opción reclasifica también su historial.'}
+
+    def clean_nombre(self):
+        nombre = self.cleaned_data['nombre']
+        if DetalleConcepto.objects.filter(usuario_id=self.instance.usuario_id, nombre=nombre).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError('Ya tienes una categoría con este nombre.')
+        return nombre
 
 
 class PresupuestoForm(forms.Form):

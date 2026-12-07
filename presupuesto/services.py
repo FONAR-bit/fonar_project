@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual
+from .models import Concepto, Movimiento, PresupuestoMensual, EjecucionMensual
 
 
 def movimientos_efectivos(usuario, anio=None, mes=None):
@@ -17,10 +17,15 @@ def movimientos_efectivos(usuario, anio=None, mes=None):
                   key=lambda m: (m.fecha, m.pk or 0), reverse=True)
 
 
-def resumen(usuario, anio, mes):
-    conceptos = list(Concepto.objects.filter(usuario=usuario))
+def resumen(usuario, anio, mes, concepto_id=None):
+    conceptos_qs = Concepto.objects.filter(usuario=usuario).select_related('detalle')
     previstos = PresupuestoMensual.objects.filter(concepto__usuario=usuario, anio=anio)
     movimientos = movimientos_efectivos(usuario, anio, mes)
+    if concepto_id:
+        conceptos_qs = conceptos_qs.filter(pk=concepto_id)
+        previstos = previstos.filter(concepto_id=concepto_id)
+        movimientos = [m for m in movimientos if m.concepto_id == concepto_id]
+    conceptos = list(conceptos_qs)
     if mes:
         previstos = previstos.filter(mes=mes)
     plan = {}
@@ -48,12 +53,46 @@ def resumen(usuario, anio, mes):
         else:
             previsto_salida += p
     salidas = totals['gasto'] + totals['ahorro'] + totals['impuesto']
-    declarados = EjecucionMensual.objects.filter(concepto__usuario=usuario, concepto__tipo='gasto', saldo_deuda__isnull=False)
+    declarados = EjecucionMensual.objects.filter(concepto__usuario=usuario, concepto__tipo='gasto', concepto__detalle__suma_deuda=True, saldo_deuda__isnull=False)
+    if concepto_id:
+        declarados = declarados.filter(concepto_id=concepto_id)
     ultimo = declarados.order_by('-anio', '-mes').first()
     deuda_total = sum((m.saldo_deuda for m in declarados.filter(anio=ultimo.anio, mes=ultimo.mes)), Decimal('0')) if ultimo else Decimal('0')
     return {'filas': rows, 'movimientos': movimientos, 'totales': totals, 'salidas': salidas,
             'disponible': totals['ingreso']-salidas, 'previsto_ingreso': previsto_ingreso,
+            'diferencia_ingresos': previsto_ingreso-totals['ingreso'],
             'previsto_salida': previsto_salida, 'diferencia_salidas': previsto_salida-salidas,
             'deuda_total': deuda_total,
             'deuda_periodo': f'{ultimo.mes:02d}/{ultimo.anio}' if ultimo else None,
             'mensual': list(monthly.values())}
+
+
+def analisis_deuda(usuario, anio, mes, concepto_id=None):
+    """Fotos mensuales: no arrastra saldos ausentes ni suma meses diferentes."""
+    conceptos = Concepto.objects.filter(usuario=usuario, tipo='gasto', detalle__suma_deuda=True).select_related('detalle')
+    if concepto_id:
+        conceptos = conceptos.filter(pk=concepto_id)
+    conceptos = list(conceptos)
+    datos = list(EjecucionMensual.objects.filter(concepto__in=conceptos, anio__in=[anio-1, anio]).select_related('concepto'))
+    informados = [m for m in datos if m.anio == anio and m.saldo_deuda is not None]
+    elegido = mes or max((m.mes for m in informados), default=12)
+    anterior_anio, anterior_mes = (anio, elegido-1) if elegido > 1 else (anio-1, 12)
+    mapa = {(m.concepto_id, m.anio, m.mes): m.saldo_deuda for m in datos}
+    filas = []
+    for c in conceptos:
+        saldo = mapa.get((c.pk, anio, elegido))
+        previo = mapa.get((c.pk, anterior_anio, anterior_mes))
+        filas.append({'concepto': c, 'saldo': saldo, 'anterior': previo,
+                      'cambio': saldo-previo if saldo is not None and previo is not None else None})
+    maximo = max((f['saldo'] for f in filas if f['saldo'] is not None), default=Decimal('0'))
+    for f in filas:
+        f['barra'] = int(f['saldo']/maximo*100) if f['saldo'] is not None and maximo else 0
+    evolucion = []
+    for numero in range(1, 13):
+        valores = [mapa.get((c.pk, anio, numero)) for c in conceptos]
+        presentes = [v for v in valores if v is not None]
+        evolucion.append({'mes': numero, 'total': sum(presentes, Decimal('0')) if presentes else None,
+                          'informados': len(presentes), 'conceptos': len(conceptos)})
+    return {'filas': filas, 'total': sum((f['saldo'] for f in filas if f['saldo'] is not None), Decimal('0')),
+            'informados': sum(f['saldo'] is not None for f in filas), 'conceptos': len(conceptos),
+            'mes': elegido, 'anio': anio, 'anterior': f'{anterior_mes:02d}/{anterior_anio}', 'evolucion': evolucion}

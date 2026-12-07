@@ -23,11 +23,13 @@
   <form method="get" class="d-flex flex-wrap gap-2 align-items-end my-4">
     <div><label class="form-label" for="anio">Año</label><input id="anio" name="anio" type="number" min="2000" max="2100" value="{{ anio }}" class="form-control" required></div>
     <div><label class="form-label" for="mes">Período</label><select name="mes" id="mes" class="form-select"><option value="0" {% if mes == 0 %}selected{% endif %}>Todo el año</option>{% for numero,nombre in meses %}<option value="{{ numero }}" {% if mes == numero %}selected{% endif %}>{{ nombre }}</option>{% endfor %}</select></div>
+    <div><label class="form-label" for="concepto-kpi">Concepto</label><select name="concepto" id="concepto-kpi" class="form-select"><option value="">Todos los conceptos</option>{% for c in conceptos %}<option value="{{ c.pk }}" {% if concepto_id == c.pk %}selected{% endif %}>{{ c.nombre }}{% if not c.activo %} (inactivo){% endif %}</option>{% endfor %}</select></div>
     <button class="btn btn-primary" type="submit">Consultar</button><span class="small text-secondary mb-2">{{ periodo_nombre }} {{ anio }} · Valores en COP</span>
   </form>
+  {% if concepto_filtrado %}<p class="small text-secondary">KPI, comparación y análisis filtrados por <strong>{{ concepto_filtrado.nombre }}</strong>. El guardado modifica solo este concepto.</p>{% endif %}
   <div class="row g-3">
-    <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Ingresos netos</div><div class="budget-number text-success">${{ totales.ingreso|floatformat:"0g" }}</div><small>Presupuesto: ${{ previsto_ingreso|floatformat:"0g" }}</small></div></div>
-    <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Salidas totales</div><div class="budget-number">${{ salidas|floatformat:"0g" }}</div><small>Incluyen gastos, ahorros e impuestos</small></div></div>
+    <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Ingresos netos</div><div class="budget-number text-success">${{ totales.ingreso|floatformat:"0g" }}</div><small>Presupuesto: ${{ previsto_ingreso|floatformat:"0g" }}<br>Diferencia COP: <span class="{% if diferencia_ingresos < 0 %}text-success{% elif diferencia_ingresos > 0 %}text-danger{% else %}text-secondary{% endif %}">${{ diferencia_ingresos|floatformat:"0g" }}</span></small></div></div>
+    <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Salidas totales</div><div class="budget-number">${{ salidas|floatformat:"0g" }}</div><small>Presupuesto: ${{ previsto_salida|floatformat:"0g" }}<br>Diferencia COP: <span class="{% if diferencia_salidas > 0 %}text-success{% elif diferencia_salidas < 0 %}text-danger{% else %}text-secondary{% endif %}">${{ diferencia_salidas|floatformat:"0g" }}</span><br>Incluyen gastos, ahorros e impuestos</small></div></div>
     <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Disponible del período</div><div class="budget-number {% if disponible < 0 %}text-danger{% else %}text-success{% endif %}">${{ disponible|floatformat:"0g" }}</div><small>Ingresos netos menos salidas</small></div></div>
     <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Deuda de capital actual</div><div class="budget-number">${{ deuda_total|floatformat:"0g" }}</div><small>{% if deuda_periodo %}Saldos declarados de {{ deuda_periodo }}{% else %}Sin saldos diligenciados{% endif %}</small></div></div>
   </div>
@@ -46,5 +48,6 @@
   </section>
   {% if mes == 0 %}<section class="budget-section"><h2 class="h4">Evolución del año</h2><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Mes</th><th class="text-end">Ingresos netos COP</th><th class="text-end">Salidas COP</th></tr></thead><tbody>{% for fila in mensual %}<tr><td>{% for numero,nombre in meses %}{% if numero == fila.mes %}{{ nombre }}{% endif %}{% endfor %}</td><td class="text-end">${{ fila.ingresos|floatformat:"2g" }}</td><td class="text-end">${{ fila.salidas|floatformat:"2g" }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
 
+  {% include 'presupuesto/analisis_deuda.html' %}
 </div>
 {% endblock %}

@@ -12,9 +12,9 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, EjecucionForm, MESES
-from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, ZERO
-from .services import resumen, movimientos_efectivos
+from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, EjecucionForm, DetalleForm, MESES
+from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto, ZERO
+from .services import resumen, movimientos_efectivos, analisis_deuda
 
 
 def revision_tabla(usuario):
@@ -22,6 +22,7 @@ def revision_tabla(usuario):
     import json
     from django.core.serializers.json import DjangoJSONEncoder
     data = [list(Concepto.objects.filter(usuario=usuario).order_by('pk').values()),
+            list(DetalleConcepto.objects.filter(usuario=usuario).order_by('pk').values()),
             list(EjecucionMensual.objects.filter(concepto__usuario=usuario).order_by('pk').values()),
             list(Movimiento.objects.filter(concepto__usuario=usuario).order_by('pk').values()),
             list(Deuda.objects.filter(usuario=usuario).order_by('pk').values()),
@@ -96,6 +97,13 @@ def periodo(request):
 @transaction.atomic
 def inicio(request):
     context = periodo(request)
+    seleccion = request.GET.get('concepto', '')
+    concepto_filtrado = get_object_or_404(Concepto, pk=seleccion, usuario=request.user) if seleccion.isdecimal() else None
+    if seleccion and not concepto_filtrado:
+        from django.http import Http404
+        raise Http404
+    context['concepto_id'] = concepto_filtrado.pk if concepto_filtrado else None
+    context['concepto_filtrado'] = concepto_filtrado
     if request.method == 'POST':
         from django.http import HttpResponseBadRequest
         try:
@@ -105,7 +113,15 @@ def inicio(request):
         except (ValueError, TypeError):
             return HttpResponseBadRequest('Período inválido.')
         get_user_model().objects.select_for_update().get(pk=request.user.pk)
-    context.update(resumen(request.user, context['anio'], context['mes']))
+    context.update(resumen(request.user, context['anio'], context['mes'], context['concepto_id']))
+    context['analisis_deuda'] = analisis_deuda(request.user, context['anio'], context['mes'], context['concepto_id'])
+    elegido = context['analisis_deuda']['mes']
+    yy, mm = context['anio'], elegido
+    previo = (yy, mm-1) if mm > 1 else (yy-1, 12)
+    siguiente = (yy, mm+1) if mm < 12 else (yy+1, 1)
+    filtro = f"&concepto={context['concepto_id']}" if context['concepto_id'] else ''
+    for name, (year, month) in [('deuda_prev', previo), ('deuda_next', siguiente)]:
+        context[name] = f'?anio={year}&mes={month}{filtro}#deuda-capital' if 2000 <= year <= 2100 else None
     context['revision'] = revision_tabla(request.user)
     status = 200
     if context['mes']:
@@ -122,7 +138,7 @@ def inicio(request):
             for form in cambios:
                 form.save()
             messages.success(request, 'Valores y saldos del mes guardados. Se reemplazaron los importes, sin acumularlos.')
-            return redirect(f"{reverse('presupuesto:inicio')}?anio={context['anio']}&mes={context['mes']}#comparacion")
+            return redirect(f"{reverse('presupuesto:inicio')}?anio={context['anio']}&mes={context['mes']}{filtro}#comparacion")
         else:
             context['error_tabla'] = 'Revisa los campos señalados. No se guardó ninguna fila.'
     context.pop('movimientos')
@@ -134,13 +150,26 @@ def inicio(request):
 @require_http_methods(['GET', 'POST'])
 def concepto(request, pk=None):
     obj = get_object_or_404(Concepto, pk=pk, usuario=request.user) if pk else Concepto(usuario=request.user)
-    form = ConceptoForm(request.POST or None, instance=obj)
+    form = ConceptoForm(request.POST or None, instance=obj, usuario=request.user)
     if request.method == 'POST' and form.is_valid():
         form.save()
         messages.success(request, 'Concepto guardado.')
         return redirect('presupuesto:conceptos')
     return render(request, 'presupuesto/form.html', {'form': form, 'titulo': 'Editar concepto' if pk else 'Nuevo concepto',
                   'volver': reverse('presupuesto:conceptos')})
+
+
+@privado
+@require_http_methods(['GET', 'POST'])
+def detalle(request, pk=None):
+    obj = get_object_or_404(DetalleConcepto, pk=pk, usuario=request.user) if pk else DetalleConcepto(usuario=request.user)
+    form = DetalleForm(request.POST or None, instance=obj)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Detalle 2 guardado.')
+        return redirect('presupuesto:detalles')
+    return render(request, 'presupuesto/form.html', {'form': form, 'titulo': 'Editar Detalle 2' if pk else 'Nuevo Detalle 2',
+                  'volver': reverse('presupuesto:detalles')})
 
 
 @privado
@@ -214,7 +243,7 @@ def movimiento(request, pk=None):
 @privado
 @require_http_methods(['GET', 'POST'])
 def eliminar(request, tipo, pk):
-    models = {'concepto': (Concepto, 'usuario'), 'deuda': (Deuda, 'usuario'),
+    models = {'concepto': (Concepto, 'usuario'), 'detalle': (DetalleConcepto, 'usuario'), 'deuda': (Deuda, 'usuario'),
               'movimiento': (Movimiento, 'concepto__usuario'), 'presupuesto': (PresupuestoMensual, 'concepto__usuario')}
     if tipo not in models:
         from django.http import Http404
@@ -226,8 +255,9 @@ def eliminar(request, tipo, pk):
             obj.delete()
             messages.success(request, 'Registro eliminado.')
         except ProtectedError:
-            messages.error(request, 'Tiene registros asociados. Puedes desactivar el concepto para conservar su historial.')
-        return redirect({'concepto': 'presupuesto:conceptos', 'deuda': 'presupuesto:deudas',
+            messages.error(request, 'Tiene conceptos asociados. Reasígnalos antes de eliminar este Detalle 2.' if tipo == 'detalle'
+                           else 'Tiene registros asociados. Puedes desactivar el concepto para conservar su historial.')
+        return redirect({'concepto': 'presupuesto:conceptos', 'detalle': 'presupuesto:detalles', 'deuda': 'presupuesto:deudas',
                          'presupuesto': 'presupuesto:planes'}.get(tipo, 'presupuesto:inicio'))
     return render(request, 'presupuesto/eliminar.html', {'objeto': obj, 'tipo': tipo})
 
@@ -239,7 +269,8 @@ def configuracion(request, seccion):
         return redirect('presupuesto:inicio')
     context = periodo(request)
     context['seccion'] = seccion
-    context['conceptos'] = Concepto.objects.filter(usuario=request.user)
+    context['conceptos'] = Concepto.objects.filter(usuario=request.user).select_related('detalle')
+    context['detalles'] = DetalleConcepto.objects.filter(usuario=request.user)
     context['deudas'] = Deuda.objects.filter(usuario=request.user)
     context['planes'] = PresupuestoMensual.objects.filter(concepto__usuario=request.user, anio=context['anio']).select_related('concepto').order_by('mes', 'concepto__nombre')
     if context['mes']:

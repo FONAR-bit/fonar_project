@@ -5,7 +5,12 @@ valores ni saldos mensuales. No se importan los datos personales del Excel de re
 
 ## Uso
 
-1. Crear conceptos propios de ingreso, gasto, ahorro o impuesto.
+1. En **Detalle 2**, crear categorías propias (Créditos bancarios, Seguridad
+   social, Servicios públicos, etc.) y marcar cuáles **suman a deudas de capital**.
+   En **Conceptos**, crear los conceptos de ingreso, gasto, ahorro o impuesto y
+   asignarles una de esas categorías. Solo conceptos de gasto con una categoría
+   marcada participan en los KPI de deuda; los demás saldos se conservan, sin
+   sumarse a dichos KPI. La clasificación es actual y se aplica también al historial.
 2. En **Planificación**, registrar importes COP o USD por concepto, año y mes.
    Para USD indicar la TRM presupuestada (COP por dólar). El importe original y
    esa TRM se conservan; el resumen usa su equivalente COP. Guardar nuevamente un
@@ -25,7 +30,8 @@ valores ni saldos mensuales. No se importan los datos personales del Excel de re
    cero significa deuda pagada. Capital e intereses son informativos, no requieren
    crear una deuda aparte y no recalculan automáticamente ese saldo ni generan
    salidas adicionales.
-6. La tarjeta **Deuda de capital actual** suma los saldos declarados del mes
+6. La tarjeta **Deuda de capital actual** suma los saldos de categorías marcadas
+   como deuda (y del concepto filtrado, si se elige uno), declarados en el mes
    cronológicamente más reciente con al menos un saldo informado, de todos los
    años del socio, e indica ese período. No suma varios meses ni arrastra saldos
    de conceptos de meses anteriores a esa foto. Guardar solo ingresos o gastos
@@ -97,9 +103,11 @@ cualquier consulta. Las pruebas no leen ni escriben en Railway. El servicio usa
 transacciones y bloqueo del usuario en PostgreSQL para serializar guardados; SQLite
 no verifica el comportamiento de esos bloqueos concurrentes.
 
-Validación de esta entrega: 35 pruebas automáticas, incluidos precarga mensual,
+Validación de esta entrega: 42 pruebas automáticas, incluidos precarga mensual,
 reemplazo, cero, doble guardado, aislamiento, moneda, conservación del historial,
-saldos manuales (cero/vacío/último mes/año), colores, conflictos entre pestañas, moneda/TRM del
+saldos manuales (cero/vacío/último mes/año), categorías privadas y su clasificación,
+filtro de KPI por concepto, análisis histórico y migración de saldos existentes,
+colores, conflictos entre pestañas, moneda/TRM del
 presupuesto, conversión COP, repetición y aislamiento de las nuevas pantallas. Pendiente: inspección visual en navegador de escritorio y
 celular, y prueba de concurrencia en PostgreSQL. El navegador del entorno de
 preparación no estuvo disponible.
@@ -122,7 +130,7 @@ migración. La comprobación de migraciones del módulo `presupuesto` debe pasar
 3. En el proceso de despliegue de Railway, ejecutar antes de servir la nueva
    versión: `python manage.py migrate --noinput`. El `Procfile` actual solo
    inicia Gunicorn y no ejecuta migraciones.
-4. Verificar las migraciones del módulo, incluidas `0002_ejecucionmensual` , `0003_presupuestomensual_moneda_and_more` y `0004_ejecucionmensual_saldo_deuda`; iniciar
+4. Verificar las migraciones del módulo, incluidas `0002_ejecucionmensual` , `0003_presupuestomensual_moneda_and_more` , `0004_ejecucionmensual_saldo_deuda`, `0005_detalleconcepto_concepto_detalle_and_more` y `0006_clasificar_saldos_existentes`; iniciar
    sesión como socio y completar concepto → presupuesto → tabla mensual → resumen.
 5. Confirmar que otro socio no ve el registro y que el administrador recibe 403
    al abrir su URL. Validar también los formularios desde un celular.
@@ -138,3 +146,28 @@ conservan su valor original como COP con tasa 1. La TRM presupuestada se mantien
 separada de la TRM ejecutada: la variación del cambio también se refleja en la
 comparación COP. Una fila aún sin ejecutar toma como sugerencia la moneda y TRM
 del presupuesto; al guardar, se conserva la tasa de ejecución elegida.
+
+## Filtro de KPI y análisis de deuda
+
+El selector **Concepto** filtra ingresos, salidas, presupuesto, diferencias, tabla
+mensual y análisis de deuda. Incluye conceptos inactivos para consultar su
+historial. Solo acepta conceptos propios; un identificador ajeno devuelve 404.
+Al guardar con filtro solo se edita la fila seleccionada, conservando las otras.
+La revisión del formulario también detecta cambios en la clasificación Detalle 2.
+
+El bloque **Deuda de capital por concepto** usa el mes/año consultado y las mismas
+categorías marcadas. Presenta barras con una tabla exacta en COP, saldo del mes
+anterior y cambio de capital. Enero compara con diciembre del año anterior.
+Los botones mes anterior/siguiente conservan el filtro de concepto. Una reducción
+de capital aparece en verde; un aumento, en rojo. Sin saldos informados no se
+calcula el cambio ni se arrastran datos de meses anteriores. La evolución anual
+muestra doce meses, con la cantidad de conceptos informados para advertir fotos
+parciales. El modo anual muestra las barras del último mes informado del año.
+
+Las migraciones 0005/0006 añaden las categorías y asignan automáticamente una
+categoría propia **Deudas de capital** (marcada) a los conceptos de gasto con
+saldos previamente diligenciados y sin categoría. No alteran los saldos ni
+reasignan conceptos que ya tengan categoría. Así se conservan los KPI anteriores;
+el socio puede después renombrar la categoría o reclasificar cada concepto.
+Las categorías asignadas no se eliminan hasta reasignar sus conceptos. Nada se
+registra en Django Admin ni se comparte con otros socios.

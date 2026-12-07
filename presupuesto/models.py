@@ -8,12 +8,27 @@ from django.db import models
 ZERO = Decimal('0.00')
 
 
+class DetalleConcepto(models.Model):
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    nombre = models.CharField(max_length=100)
+    suma_deuda = models.BooleanField(default=False, verbose_name='Suma a deudas de capital')
+
+    class Meta:
+        ordering = ['nombre']
+        constraints = [models.UniqueConstraint(fields=['usuario', 'nombre'], name='detalle_usuario_nombre')]
+
+    def __str__(self):
+        return self.nombre
+
+
 class Concepto(models.Model):
     TIPOS = [('ingreso', 'Ingreso'), ('gasto', 'Gasto'), ('ahorro', 'Ahorro'), ('impuesto', 'Impuesto')]
     usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     nombre = models.CharField(max_length=100)
     tipo = models.CharField(max_length=10, choices=TIPOS)
     activo = models.BooleanField(default=True)
+    detalle = models.ForeignKey(DetalleConcepto, on_delete=models.PROTECT, null=True, blank=True,
+                               related_name='conceptos', verbose_name='Detalle 2')
 
     class Meta:
         ordering = ['tipo', 'nombre']
@@ -23,6 +38,8 @@ class Concepto(models.Model):
         return f'{self.nombre} ({self.get_tipo_display()})'
 
     def clean(self):
+        if self.detalle_id and self.detalle.usuario_id != self.usuario_id:
+            raise ValidationError({'detalle': 'Selecciona un Detalle 2 propio.'})
         if self.pk:
             anterior = Concepto.objects.get(pk=self.pk)
             if anterior.tipo != self.tipo and (self.movimientos.exists() or self.presupuestos.exists() or self.ejecuciones.exists()):
