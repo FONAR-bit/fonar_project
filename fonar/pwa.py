@@ -15,10 +15,10 @@ def manifest(request):
         'lang': 'es', 'start_url': reverse('inicio'), 'scope': '/', 'display': 'standalone',
         'background_color': '#ffffff', 'theme_color': '#15334b',
         'prefer_related_applications': False,
-        'icons': [{'src': reverse('pwa_icon', args=[size]), 'sizes': f'{size}x{size}',
+        'icons': [{'src': reverse('pwa_icon', args=[size]) + '?v=2', 'sizes': f'{size}x{size}',
                    'type': 'image/png', 'purpose': 'any'} for size in (192, 512)],
     }, content_type='application/manifest+json')
-    response['Cache-Control'] = 'public, max-age=3600'
+    response['Cache-Control'] = 'no-cache'
     return response
 
 
