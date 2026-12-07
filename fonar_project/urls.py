@@ -3,10 +3,13 @@ from django.urls import path, include
 from django.contrib.auth import views as auth_views
 from django.conf import settings
 from django.conf.urls.static import static
-from fonar import views
+from fonar import views, pwa
 from django.shortcuts import render
 
 urlpatterns = [
+    path('manifest.webmanifest', pwa.manifest, name='pwa_manifest'),
+    path('sw.js', pwa.service_worker, name='pwa_worker'),
+    path('pwa/icon-<int:size>.png', pwa.icon, name='pwa_icon'),
     path('mi-presupuesto/', include('presupuesto.urls')),
     path('admin/', admin.site.urls),
     path('', include('fonar.urls')),  # vistas de socios

@@ -1,0 +1,37 @@
+<div id="fonar-install" hidden style="position:fixed;bottom:16px;left:16px;right:16px;margin:auto;max-width:480px;z-index:1050;background:#fff;border:1px solid #dfe6ea;border-radius:14px;padding:16px;box-shadow:0 6px 24px #15334b22;color:#15334b" role="region" aria-label="Instalar FONAR">
+  <strong>FONAR en tu celular</strong>
+  <p id="fonar-install-help" style="margin:8px 0;font-size:.9rem">Agrega el ícono a tu pantalla de inicio para acceder más fácilmente.</p>
+  <button id="fonar-install-button" type="button" class="btn btn-primary btn-sm" hidden>Instalar FONAR</button>
+  <button id="fonar-install-dismiss" type="button" class="btn btn-outline-secondary btn-sm">Ahora no</button>
+</div>
+<script>
+(() => {
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('{% url "pwa_worker" %}', {scope: '/', updateViaCache: 'none'}).catch(() => {}));
+  }
+  const panel = document.getElementById('fonar-install');
+  const button = document.getElementById('fonar-install-button');
+  let promptEvent;
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const dismissed = () => { try { return sessionStorage.getItem('fonar-install-dismiss') === '1'; } catch (_) { return false; } };
+  const show = () => { if (!standalone() && !dismissed()) panel.hidden = false; };
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault(); promptEvent = event; button.hidden = false; show();
+  });
+  button.addEventListener('click', async () => {
+    if (!promptEvent) return;
+    button.disabled = true;
+    try { await promptEvent.prompt(); await promptEvent.userChoice; } finally {
+      promptEvent = null; button.disabled = false; panel.hidden = true;
+    }
+  });
+  document.getElementById('fonar-install-dismiss').addEventListener('click', () => {
+    panel.hidden = true;
+    try { sessionStorage.setItem('fonar-install-dismiss', '1'); } catch (_) {}
+  });
+  window.addEventListener('appinstalled', () => { panel.hidden = true; promptEvent = null; });
+  if (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    document.getElementById('fonar-install-help').textContent = 'En Safari, toca Compartir y luego “Añadir a pantalla de inicio”.'; show();
+  }
+})();
+</script>
