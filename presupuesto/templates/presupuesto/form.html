@@ -1,0 +1,21 @@
+{% extends 'fonar/base.html' %}
+{% block title %}{{ titulo }} · FONAR{% endblock %}
+{% block content %}
+<div class="mx-auto pb-5" style="max-width:650px">
+  <a href="{% url 'presupuesto:inicio' %}" class="text-decoration-none">← Mi presupuesto</a>
+  <h1 class="h3 mt-3">{{ titulo }}</h1>
+  {% if ayuda %}<p class="text-secondary">{{ ayuda }}</p>{% endif %}
+  <form method="post" class="card card-body shadow-sm mt-3">{% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form %}
+    <div class="mb-3">
+      {% if field.field.widget.input_type == 'checkbox' %}
+      <div class="form-check">{{ field }} <label for="{{ field.id_for_label }}" class="form-check-label">{{ field.label }}</label></div>
+      {% else %}<label for="{{ field.id_for_label }}" class="form-label">{{ field.label }}</label>{{ field }}{% endif %}
+      {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+      {% for error in field.errors %}<div class="text-danger small" role="alert">{{ error }}</div>{% endfor %}
+    </div>{% endfor %}
+    <div class="d-flex gap-2"><button type="submit" class="btn btn-primary">Guardar</button><a href="{% url 'presupuesto:inicio' %}" class="btn btn-outline-secondary">Cancelar</a></div>
+  </form>
+</div>
+{% endblock %}
