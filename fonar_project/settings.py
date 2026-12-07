@@ -105,5 +105,6 @@ LOGOUT_REDIRECT_URL = '/accounts/login/'
 
 CSRF_TRUSTED_ORIGINS = [
     "https://web-production-02dea.up.railway.app",
+    "https://efficient-adaptation-pruebas.up.railway.app",
 ]
 
