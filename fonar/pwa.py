@@ -12,7 +12,7 @@ def manifest(request):
     response = JsonResponse({
         'id': '/', 'name': 'FONAR · Fondo Familiar de Ahorro', 'short_name': 'FONAR',
         'description': 'Tu espacio personal en el Fondo Familiar de Ahorro.',
-        'lang': 'es', 'start_url': reverse('inicio'), 'scope': '/', 'display': 'standalone',
+        'lang': 'es', 'start_url': reverse('pwa_launch'), 'scope': '/', 'display': 'standalone',
         'background_color': '#ffffff', 'theme_color': '#15334b',
         'prefer_related_applications': False,
         'icons': [{'src': reverse('pwa_icon', args=[size]) + '?v=2', 'sizes': f'{size}x{size}',
@@ -40,3 +40,12 @@ def service_worker(request):
     response['Cache-Control'] = 'no-cache'
     response['Service-Worker-Allowed'] = '/'
     return response
+
+
+# Serve login directly when opened without a session; do not require a redirect
+# through the protected homepage to bootstrap an installed app.
+from django.contrib.auth.views import LoginView
+from django.views.decorators.cache import never_cache
+
+launch = never_cache(LoginView.as_view(
+    template_name='registration/login.html', redirect_authenticated_user=True))

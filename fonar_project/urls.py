@@ -7,6 +7,7 @@ from fonar import views, pwa
 from django.shortcuts import render
 
 urlpatterns = [
+    path('app/', pwa.launch, name='pwa_launch'),
     path('manifest.webmanifest', pwa.manifest, name='pwa_manifest'),
     path('sw.js', pwa.service_worker, name='pwa_worker'),
     path('pwa/icon-<int:size>.png', pwa.icon, name='pwa_icon'),

@@ -7,7 +7,7 @@
 <script>
 (() => {
   if ('serviceWorker' in navigator && window.isSecureContext) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('{% url "pwa_worker" %}', {scope: '/', updateViaCache: 'none'}).catch(() => {}));
+    window.addEventListener('load', () => navigator.serviceWorker.register('{% url "pwa_worker" %}', {scope: '/', updateViaCache: 'none'}).then(registration => registration.update()).catch(() => {}));
   }
   const panel = document.getElementById('fonar-install');
   const button = document.getElementById('fonar-install-button');
