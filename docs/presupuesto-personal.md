@@ -109,7 +109,7 @@ cualquier consulta. Las pruebas no leen ni escriben en Railway. El servicio usa
 transacciones y bloqueo del usuario en PostgreSQL para serializar guardados; SQLite
 no verifica el comportamiento de esos bloqueos concurrentes.
 
-Validación de esta entrega: 49 pruebas automáticas, incluidos precarga mensual,
+Validación de esta entrega: 50 pruebas automáticas, incluidos precarga mensual,
 reemplazo, cero, doble guardado, aislamiento, moneda, conservación del historial,
 saldos manuales (cero/vacío/último mes/año), categorías privadas y su clasificación,
 filtro de KPI por concepto, análisis histórico y migración de saldos existentes,
@@ -193,3 +193,8 @@ usuario. Se verifica importe y TRM de cada fila; una inválida no guarda nada.
 Copiar requiere filas seleccionadas con importe y la opción de repetición.
 La confirmación visual no inicia la copia si el socio cancela. Diciembre nunca
 se replica al año siguiente. Esta mejora no requiere nuevas migraciones.
+
+La vista anual de planificación incluye una columna **Total** por concepto: suma
+los doce meses en COP, con la TRM de cada mes USD. Si hay presupuestos USD, muestra
+también su subtotal original en dólares. No suma cantidades de monedas distintas
+como si fueran equivalentes. Sin meses presupuestados muestra Sin presupuesto.

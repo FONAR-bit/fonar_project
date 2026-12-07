@@ -791,3 +791,23 @@ class PresupuestoTests(TestCase):
         self.client.force_login(self.uno)
         for query in ['?anio=2026&mes=0','?anio=2026&mes=13','?anio=bad&mes=6']:
             self.assertEqual(self.client.post(reverse('presupuesto:planes')+query,{}).status_code,400)
+
+    def test_annual_planning_totals_cop_usd_mixed_rates_and_year_scope(self):
+        for month in range(1,13):
+            PresupuestoMensual.objects.create(concepto=self.gasto,anio=2027,mes=month,monto=680000)
+            PresupuestoMensual.objects.create(concepto=self.ingreso,anio=2027,mes=month,monto=4500,moneda='USD',tasa_cambio=3500)
+        PresupuestoMensual.objects.create(concepto=self.ingreso,anio=2028,mes=1,monto=999999)
+        PresupuestoMensual.objects.create(concepto=self.ajeno,anio=2027,mes=1,monto=999999)
+        response=self.client.get(reverse('presupuesto:planes')+'?anio=2027&mes=0')
+        rows={r['concepto'].pk:r for r in response.context['filas_plan']}
+        self.assertEqual(rows[self.gasto.pk]['total_cop'],8160000)
+        self.assertEqual(rows[self.ingreso.pk]['total_usd'],54000)
+        self.assertEqual(rows[self.ingreso.pk]['total_cop'],189000000)
+        self.assertFalse(rows[self.ahorro.pk]['tiene_plan'])
+        self.assertContains(response,'Total</th>')
+        PresupuestoMensual.objects.filter(concepto=self.ingreso,anio=2027,mes=1).update(tasa_cambio=4000)
+        PresupuestoMensual.objects.filter(concepto=self.ingreso,anio=2027,mes=2).update(monto=1000,moneda='COP',tasa_cambio=1)
+        response=self.client.get(reverse('presupuesto:planes')+'?anio=2027&mes=0')
+        row=next(r for r in response.context['filas_plan'] if r['concepto'].pk==self.ingreso.pk)
+        self.assertEqual(row['total_usd'],49500)
+        self.assertEqual(row['total_cop'],175501000)

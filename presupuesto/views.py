@@ -315,9 +315,13 @@ def planificacion_tabla(request):
         initial = {name: getattr(plan, name) for name in ['monto', 'moneda', 'tasa_cambio']} if plan else {'moneda': 'COP', 'tasa_cambio': 1}
         form = FilaPlanForm(request.POST if request.method == 'POST' else None,
                             concepto=c, initial=initial, prefix=f'p{c.pk}')
+        anual = [mapa.get((c.pk, numero)) for numero in range(1, 13)]
         filas.append({'concepto': c, 'plan': plan, 'form': form,
                       'reales': tiene_reales(c, context['anio'], context['mes']) if context['mes'] else False,
-                      'anual': [mapa.get((c.pk, numero)) for numero in range(1, 13)]})
+                      'anual': anual, 'tiene_plan': any(anual),
+                      'total_cop': sum((p.valor_cop for p in anual if p), ZERO),
+                      'total_usd': sum((p.monto for p in anual if p and p.moneda == 'USD'), ZERO),
+                      'con_usd': any(p and p.moneda == 'USD' for p in anual)})
     context['filas_plan'] = filas
     status = 200
     if request.method == 'POST':
