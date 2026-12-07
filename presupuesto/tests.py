@@ -117,7 +117,7 @@ class PresupuestoTests(TestCase):
 
     def test_budget_repeat_update_zero_and_year_separation(self):
         url = reverse('presupuesto:planificar')
-        data = {'concepto': self.gasto.pk, 'anio': 2026, 'mes': 6, 'monto': '200', 'repetir': 'on'}
+        data = {'concepto': self.gasto.pk, 'anio': 2026, 'mes': 6, 'monto': '200', 'moneda': 'COP', 'repetir': 'on'}
         self.assertEqual(self.client.post(url, data).status_code, 302)
         self.assertEqual(PresupuestoMensual.objects.count(), 7)
         data.update(monto='0', repetir='')
@@ -388,3 +388,86 @@ class PresupuestoTests(TestCase):
         self.assertEqual(EjecucionMensual.objects.count(), 0)
         self.assertEqual(resumen(self.uno, 2026, 6)['salidas'], 220)
         self.assertEqual(Deuda.objects.get(pk=self.deuda.pk).saldo, 800)
+
+    def test_budget_usd_conversion_repetition_and_execution_rate(self):
+        payload = {'concepto': self.ingreso.pk, 'anio':2026, 'mes':6, 'monto':'100',
+                   'moneda':'USD', 'tasa_cambio':'4000', 'repetir':'on'}
+        self.assertEqual(self.client.post(reverse('presupuesto:planificar'), payload).status_code, 302)
+        self.assertEqual(PresupuestoMensual.objects.count(), 7)
+        plan = PresupuestoMensual.objects.get(mes=6)
+        self.assertEqual(plan.moneda, 'USD')
+        self.assertEqual(plan.monto, 100)
+        self.assertEqual(plan.valor_cop, 400000)
+        initial_table = self.client.get(reverse('presupuesto:inicio')+'?anio=2026&mes=6')
+        initial_row = next(f for f in initial_table.context['tabla_mes'] if f['concepto'].pk == self.ingreso.pk)
+        self.assertEqual(initial_row['form']['moneda'].value(), 'USD')
+        self.assertEqual(initial_row['form']['tasa_cambio'].value(), 4000)
+        self.assertEqual(resumen(self.uno, 2026, 0)['previsto_ingreso'], 2800000)
+        url, data = self.month_payload()
+        prefix = f'c{self.ingreso.pk}-'
+        data.update({prefix+'moneda':'USD', prefix+'monto':'100', prefix+'tasa_cambio':'4100'})
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        info = resumen(self.uno, 2026, 6)
+        fila = next(f for f in info['filas'] if f['concepto'].pk == self.ingreso.pk)
+        self.assertEqual(fila['previsto'], 400000)
+        self.assertEqual(fila['real'], 410000)
+        self.assertEqual(fila['diferencia'], -10000)
+
+    def test_budget_trm_validation_cop_compatibility_and_edit(self):
+        url = reverse('presupuesto:planificar')
+        data = {'concepto':self.gasto.pk, 'anio':2026, 'mes':6, 'monto':'100', 'moneda':'USD'}
+        for rate in ['', '0', '-4000', 'invalid']:
+            data['tasa_cambio'] = rate
+            response = self.client.post(url, data)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.context['form'].errors)
+        self.assertEqual(PresupuestoMensual.objects.count(), 0)
+        data.update(moneda='COP', tasa_cambio='')
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        plan = PresupuestoMensual.objects.get()
+        self.assertEqual(plan.tasa_cambio, 1)
+        self.assertEqual(plan.valor_cop, 100)
+        edit = reverse('presupuesto:plan_editar', args=[plan.pk])
+        response = self.client.get(edit)
+        self.assertEqual(response.context['form']['moneda'].value(), 'COP')
+        data.update(moneda='USD', tasa_cambio='4000.123456', monto='100')
+        self.assertEqual(self.client.post(edit, data).status_code, 302)
+        plan.refresh_from_db()
+        self.assertEqual(plan.valor_cop, Decimal('400012.35'))
+        self.assertEqual(PresupuestoMensual.objects.count(), 1)
+
+    def test_configuration_pages_are_separate_private_and_scoped(self):
+        plan = PresupuestoMensual.objects.create(concepto=self.gasto, anio=2026, mes=6, monto=100)
+        for name, expected in [('conceptos',self.gasto.nombre), ('deudas',self.deuda.nombre), ('planes',self.gasto.nombre)]:
+            url = reverse('presupuesto:'+name)+'?anio=2026&mes=6'
+            self.assertContains(self.client.get(url), expected)
+            self.client.force_login(self.dos)
+            self.assertNotContains(self.client.get(url), expected)
+            self.client.force_login(self.admin)
+            self.assertEqual(self.client.get(url).status_code, 403)
+            self.client.force_login(self.uno)
+        main = self.client.get(reverse('presupuesto:inicio'))
+        self.assertNotContains(main, 'id="deudas"')
+        self.assertNotContains(main, 'id="conceptos"')
+        self.client.force_login(self.dos)
+        edit = reverse('presupuesto:plan_editar', args=[plan.pk])
+        self.assertEqual(self.client.get(edit).status_code, 404)
+        self.assertEqual(self.client.post(edit, {}).status_code, 404)
+        tercero = get_user_model().objects.create_user(username='tercero_config', tipo_usuario='tercero')
+        self.client.force_login(tercero)
+        for name in ['conceptos', 'deudas', 'planes']:
+            self.assertEqual(self.client.get(reverse('presupuesto:'+name)).status_code, 403)
+        self.assertEqual(self.client.get(edit).status_code, 403)
+
+    def test_monthly_trm_is_visible_once_and_rejects_missing_usd_rate(self):
+        url, data = self.month_payload()
+        response = self.client.get(url)
+        self.assertContains(response, '<th>TRM COP/USD</th>', html=True)
+        self.assertContains(response, f'name="c{self.ingreso.pk}-tasa_cambio"', count=1)
+        prefix = f'c{self.ingreso.pk}-'
+        data.update({prefix+'monto':'3000',prefix+'moneda':'USD',prefix+'tasa_cambio':''})
+        self.assertTrue(self.client.post(url,data).context['error_tabla'])
+        self.assertEqual(EjecucionMensual.objects.count(), 0)
+        data[prefix+'tasa_cambio'] = '4000'
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(resumen(self.uno, 2026, 6)['totales']['ingreso'], 12000000)

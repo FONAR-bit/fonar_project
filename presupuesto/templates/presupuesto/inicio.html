@@ -31,9 +31,7 @@
     <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Disponible del período</div><div class="budget-number {% if disponible < 0 %}text-danger{% else %}text-success{% endif %}">${{ disponible|floatformat:"0g" }}</div><small>Ingresos netos menos salidas</small></div></div>
     <div class="col-12 col-sm-6 col-lg-3"><div class="budget-card p-3"><div class="budget-muted">Deuda de capital actual</div><div class="budget-number">${{ deuda_total|floatformat:"0g" }}</div><small>Saldo actual de todas tus deudas; no depende del filtro</small></div></div>
   </div>
-  <nav class="d-flex flex-wrap gap-2 my-4" aria-label="Secciones del presupuesto">
-    <a class="btn btn-outline-dark btn-sm" href="#comparacion">Presupuesto vs. ejecutado</a><a class="btn btn-outline-dark btn-sm" href="#deudas">Deudas</a><a class="btn btn-outline-dark btn-sm" href="#conceptos">Mis conceptos</a>
-  </nav>
+  {% include 'presupuesto/navegacion.html' %}
   {% if not conceptos %}<div class="alert alert-info"><h2 class="h5">Comienza con tus propios conceptos</h2><p>Agrega conceptos como salario, arriendo, mercado o ahorro. Después define sus presupuestos y completa sus valores en la tabla del mes.</p><a class="btn btn-primary" href="{% url 'presupuesto:concepto_nuevo' %}">Crear mi primer concepto</a></div>{% endif %}
   <section id="comparacion" class="budget-section">
     {% if mes %}{% include 'presupuesto/tabla_mes.html' %}{% else %}
@@ -44,19 +42,9 @@
     </tbody></table></div>
     <div class="rounded bg-light p-3 small">Presupuesto de salidas: <strong>${{ previsto_salida|floatformat:"2g" }}</strong> · Diferencia frente a salidas reales: <strong>${{ diferencia_salidas|floatformat:"2g" }}</strong><br>Diferencia = presupuesto − ejecutado. Para ingresos, una diferencia positiva indica dinero pendiente de recibir. Para salidas, indica presupuesto sin utilizar; en ahorro no implica haber cumplido la meta.</div>
     <p class="small text-secondary mt-2">Detalle ejecutado: gastos ${{ totales.gasto|floatformat:"2g" }} · ahorro ${{ totales.ahorro|floatformat:"2g" }} · impuestos ${{ totales.impuesto|floatformat:"2g" }}.</p>
-    {% if planes %}<details class="mt-3"><summary>Ver y eliminar valores presupuestados del período</summary><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Concepto</th><th>Mes</th><th>Valor COP</th><th>Acción</th></tr></thead><tbody>{% for plan in planes %}<tr><td>{{ plan.concepto.nombre }}</td><td>{{ plan.mes }}/{{ plan.anio }}</td><td>${{ plan.monto|floatformat:"2g" }}</td><td><a href="{% url 'presupuesto:eliminar' 'presupuesto' plan.pk %}">Eliminar</a></td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
     {% endif %}
   </section>
   {% if mes == 0 %}<section class="budget-section"><h2 class="h4">Evolución del año</h2><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Mes</th><th class="text-end">Ingresos netos COP</th><th class="text-end">Salidas COP</th></tr></thead><tbody>{% for fila in mensual %}<tr><td>{% for numero,nombre in meses %}{% if numero == fila.mes %}{{ nombre }}{% endif %}{% endfor %}</td><td class="text-end">${{ fila.ingresos|floatformat:"2g" }}</td><td class="text-end">${{ fila.salidas|floatformat:"2g" }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
-  <section id="deudas" class="budget-section">
-    <div class="d-flex justify-content-between mb-3"><h2 class="h4">Mis deudas personales</h2><a class="btn btn-outline-primary btn-sm" href="{% url 'presupuesto:deuda_nueva' %}">Nueva deuda</a></div>
-    <p class="small text-secondary">Saldos actuales en COP de todos los períodos. Registra los pagos en las columnas de capital e intereses de la tabla mensual, seleccionando la deuda en Detalle. Son independientes de tus préstamos con FONAR.</p>
-    <div class="table-responsive"><table class="table budget-table"><thead><tr><th>Deuda</th><th>Fecha inicial</th><th class="amount">Capital inicial</th><th class="amount">Capital abonado</th><th class="amount">Saldo actual</th><th>Acciones</th></tr></thead><tbody>{% for deuda in deudas %}<tr><td>{{ deuda.nombre }}</td><td>{{ deuda.fecha_inicial|date:'d/m/Y' }}</td><td class="amount">${{ deuda.saldo_inicial|floatformat:"2g" }}</td><td class="amount">${{ deuda.capital_pagado|floatformat:"2g" }}</td><td class="amount">${{ deuda.saldo|floatformat:"2g" }}</td><td class="text-nowrap"><a href="{% url 'presupuesto:deuda_editar' deuda.pk %}">Editar</a> · <a class="text-danger" href="{% url 'presupuesto:eliminar' 'deuda' deuda.pk %}">Eliminar</a></td></tr>{% empty %}<tr><td colspan="6" class="text-secondary">No has registrado deudas.</td></tr>{% endfor %}</tbody></table></div>
-  </section>
-  <section id="conceptos" class="budget-section">
-    <div class="d-flex justify-content-between mb-3"><h2 class="h4">Mis conceptos</h2><a class="btn btn-outline-primary btn-sm" href="{% url 'presupuesto:concepto_nuevo' %}">Nuevo concepto</a></div>
-    <div class="table-responsive"><table class="table"><thead><tr><th>Nombre</th><th>Tipo</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>{% for c in conceptos %}<tr><td>{{ c.nombre }}</td><td>{{ c.get_tipo_display }}</td><td>{% if c.activo %}Activo{% else %}Inactivo{% endif %}</td><td><a href="{% url 'presupuesto:concepto_editar' c.pk %}">Editar</a> · <a class="text-danger" href="{% url 'presupuesto:eliminar' 'concepto' c.pk %}">Eliminar</a></td></tr>{% empty %}<tr><td colspan="4" class="text-secondary">Tus conceptos aparecerán aquí.</td></tr>{% endfor %}</tbody></table></div>
-    <p class="small text-secondary">Puedes desactivar conceptos que ya no uses conservando su historial.</p>
-  </section>
+
 </div>
 {% endblock %}

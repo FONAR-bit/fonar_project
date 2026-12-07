@@ -1,4 +1,5 @@
 from django import forms
+from decimal import Decimal
 from django.db.models import Q
 from django.utils import timezone
 
@@ -25,16 +26,28 @@ class PresupuestoForm(forms.Form):
     concepto = forms.ModelChoiceField(queryset=Concepto.objects.none())
     anio = forms.IntegerField(min_value=2000, max_value=2100, label='Año')
     mes = forms.TypedChoiceField(choices=MESES, coerce=int)
-    monto = forms.DecimalField(max_digits=16, decimal_places=2, min_value=0, label='Valor presupuestado (COP)')
+    monto = forms.DecimalField(max_digits=16, decimal_places=2, min_value=0, label='Valor presupuestado (moneda seleccionada)')
+    moneda = forms.ChoiceField(choices=[('COP', 'COP'), ('USD', 'USD')], initial='COP')
+    tasa_cambio = forms.DecimalField(max_digits=12, decimal_places=6, min_value=Decimal('0.000001'),
+                                    required=False, label='TRM presupuestada (COP por USD)',
+                                    help_text='Para USD indica cuántos COP equivale un dólar. Para COP se utiliza 1.')
     repetir = forms.BooleanField(required=False, label='Aplicar también a los meses restantes del año',
                                 help_text='Reemplaza los importes existentes de este concepto desde el mes seleccionado hasta diciembre.')
 
-    def __init__(self, *args, usuario, **kwargs):
+    def __init__(self, *args, usuario, concepto_id=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['concepto'].queryset = Concepto.objects.filter(usuario=usuario, activo=True)
+        self.fields['concepto'].queryset = Concepto.objects.filter(usuario=usuario).filter(Q(activo=True) | Q(pk=concepto_id))
         for field in self.fields.values():
             field.widget.attrs['class'] = ('form-check-input' if isinstance(field.widget, forms.CheckboxInput)
                                           else 'form-select' if isinstance(field.widget, forms.Select) else 'form-control')
+
+    def clean(self):
+        data = super().clean()
+        if data.get('moneda') == 'COP':
+            data['tasa_cambio'] = Decimal('1')
+        elif data.get('moneda') == 'USD' and not data.get('tasa_cambio') and 'tasa_cambio' not in self.errors:
+            self.add_error('tasa_cambio', 'Indica una TRM positiva para el presupuesto USD.')
+        return data
 
 
 class DeudaForm(StyledForm):

@@ -34,9 +34,17 @@ class PresupuestoMensual(models.Model):
     anio = models.PositiveIntegerField(validators=[MinValueValidator(2000), MaxValueValidator(2100)])
     mes = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(12)])
     monto = models.DecimalField(max_digits=16, decimal_places=2, validators=[MinValueValidator(ZERO)])
+    moneda = models.CharField(max_length=3, choices=[('COP', 'COP'), ('USD', 'USD')], default='COP')
+    tasa_cambio = models.DecimalField(max_digits=12, decimal_places=6, default=1,
+                                    validators=[MinValueValidator(Decimal('0.000001'))])
+
+    @property
+    def valor_cop(self):
+        tasa = self.tasa_cambio if self.moneda == 'USD' else Decimal('1')
+        return (self.monto * tasa).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
     def __str__(self):
-        return f'{self.concepto.nombre} · {self.mes:02d}/{self.anio} · COP {self.monto}'
+        return f'{self.concepto.nombre} · {self.mes:02d}/{self.anio} · {self.moneda} {self.monto}'
 
     class Meta:
         constraints = [

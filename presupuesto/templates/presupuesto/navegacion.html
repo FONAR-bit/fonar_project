@@ -1,0 +1,6 @@
+<nav class="d-flex flex-wrap gap-2 my-4" aria-label="Secciones del presupuesto">
+  <a class="btn btn-sm {% if not seccion %}btn-dark{% else %}btn-outline-dark{% endif %}" href="{% url 'presupuesto:inicio' %}?anio={{ anio }}&mes={{ mes }}">Resumen y valores del mes</a>
+  <a class="btn btn-sm {% if seccion == 'planes' %}btn-dark{% else %}btn-outline-dark{% endif %}" href="{% url 'presupuesto:planes' %}?anio={{ anio }}&mes={{ mes }}">Planificación</a>
+  <a class="btn btn-sm {% if seccion == 'conceptos' %}btn-dark{% else %}btn-outline-dark{% endif %}" href="{% url 'presupuesto:conceptos' %}">Conceptos</a>
+  <a class="btn btn-sm {% if seccion == 'deudas' %}btn-dark{% else %}btn-outline-dark{% endif %}" href="{% url 'presupuesto:deudas' %}">Deudas</a>
+</nav>

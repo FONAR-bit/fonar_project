@@ -57,6 +57,10 @@ def filas_mensuales(request, context):
                 instance.nota = 'Total mensual consolidado de registros anteriores.'
             else:
                 initial['monto'] = None
+                plan = fila.get('plan_original')
+                if plan:
+                    instance.moneda = plan.moneda
+                    instance.tasa_cambio = plan.tasa_cambio
         form = EjecucionForm(request.POST if request.method == 'POST' else None, instance=instance,
                              initial=initial, prefix=f'c{concepto.pk}', usuario=request.user)
         saldos = {}
@@ -142,10 +146,6 @@ def inicio(request):
             context['error_tabla'] = 'Revisa los campos señalados. No se guardó ninguna fila.'
     context.pop('movimientos')
     context['conceptos'] = Concepto.objects.filter(usuario=request.user)
-    context['deudas'] = Deuda.objects.filter(usuario=request.user)
-    context['planes'] = PresupuestoMensual.objects.filter(concepto__usuario=request.user, anio=context['anio']).select_related('concepto').order_by('mes', 'concepto__nombre')
-    if context['mes']:
-        context['planes'] = context['planes'].filter(mes=context['mes'])
     return render(request, 'presupuesto/inicio.html', context, status=status)
 
 
@@ -157,27 +157,38 @@ def concepto(request, pk=None):
     if request.method == 'POST' and form.is_valid():
         form.save()
         messages.success(request, 'Concepto guardado.')
-        return redirect('presupuesto:inicio')
-    return render(request, 'presupuesto/form.html', {'form': form, 'titulo': 'Editar concepto' if pk else 'Nuevo concepto'})
+        return redirect('presupuesto:conceptos')
+    return render(request, 'presupuesto/form.html', {'form': form, 'titulo': 'Editar concepto' if pk else 'Nuevo concepto',
+                  'volver': reverse('presupuesto:conceptos')})
 
 
 @privado
 @require_http_methods(['GET', 'POST'])
-def planificar(request):
+def planificar(request, pk=None):
     context = periodo(request)
+    plan = get_object_or_404(PresupuestoMensual, pk=pk, concepto__usuario=request.user) if pk else None
+    initial = {'anio': context['anio'], 'mes': context['mes'] or 1, 'moneda': 'COP'}
+    if plan:
+        initial.update({name: getattr(plan, name) for name in ['anio', 'mes', 'monto', 'moneda', 'tasa_cambio']})
+        initial['concepto'] = plan.concepto_id
     form = PresupuestoForm(request.POST or None, usuario=request.user,
-                           initial={'anio': context['anio'], 'mes': context['mes'] or 1})
+                           concepto_id=plan.concepto_id if plan else None, initial=initial)
+    if plan:
+        for name in ['concepto', 'anio', 'mes']:
+            form.fields[name].disabled = True
     if request.method == 'POST' and form.is_valid():
         data = form.cleaned_data
         meses = range(data['mes'], 13) if data['repetir'] else [data['mes']]
         with transaction.atomic():
             for mes in meses:
                 PresupuestoMensual.objects.update_or_create(
-                    concepto=data['concepto'], anio=data['anio'], mes=mes, defaults={'monto': data['monto']})
+                    concepto=data['concepto'], anio=data['anio'], mes=mes,
+                    defaults={name: data[name] for name in ['monto', 'moneda', 'tasa_cambio']})
         messages.success(request, 'Presupuesto guardado. Los valores anteriores de los meses seleccionados fueron reemplazados.')
-        return redirect(f"{reverse('presupuesto:inicio')}?anio={data['anio']}&mes={data['mes']}")
-    return render(request, 'presupuesto/form.html', {'form': form, 'titulo': 'Planificar presupuesto',
-                  'ayuda': 'Los importes se registran en COP. Para corregir un mes, guarda de nuevo el mismo concepto y período.'})
+        return redirect(f"{reverse('presupuesto:planes')}?anio={data['anio']}&mes={data['mes']}")
+    return render(request, 'presupuesto/form.html', {'form': form, 'titulo': 'Editar presupuesto' if pk else 'Planificar presupuesto',
+                  'es_presupuesto': True, 'volver': reverse('presupuesto:planes'),
+                  'ayuda': 'Elige COP o USD. Para USD registra la TRM presupuestada. La comparación y los indicadores se muestran siempre en COP; la ejecución utiliza la TRM que ingreses en la tabla del mes.'})
 
 
 @privado
@@ -190,8 +201,9 @@ def deuda(request, pk=None):
         if request.method == 'POST' and form.is_valid():
             form.save()
             messages.success(request, 'Deuda guardada.')
-            return redirect('presupuesto:inicio')
+            return redirect('presupuesto:deudas')
     return render(request, 'presupuesto/form.html', {'form': form, 'titulo': 'Editar deuda' if pk else 'Nueva deuda',
+                  'volver': reverse('presupuesto:deudas'),
                   'ayuda': 'Registra el capital que debes a la fecha inicial. Después selecciona esta deuda en la fila del concepto y alimenta su capital e intereses en la tabla mensual.'})
 
 
@@ -234,5 +246,19 @@ def eliminar(request, tipo, pk):
             messages.success(request, 'Registro eliminado.')
         except ProtectedError:
             messages.error(request, 'Tiene registros asociados. Puedes desactivar el concepto para conservar su historial.')
-        return redirect('presupuesto:inicio')
+        return redirect({'concepto': 'presupuesto:conceptos', 'deuda': 'presupuesto:deudas',
+                         'presupuesto': 'presupuesto:planes'}.get(tipo, 'presupuesto:inicio'))
     return render(request, 'presupuesto/eliminar.html', {'objeto': obj, 'tipo': tipo})
+
+
+@privado
+@require_http_methods(['GET'])
+def configuracion(request, seccion):
+    context = periodo(request)
+    context['seccion'] = seccion
+    context['conceptos'] = Concepto.objects.filter(usuario=request.user)
+    context['deudas'] = Deuda.objects.filter(usuario=request.user)
+    context['planes'] = PresupuestoMensual.objects.filter(concepto__usuario=request.user, anio=context['anio']).select_related('concepto').order_by('mes', 'concepto__nombre')
+    if context['mes']:
+        context['planes'] = context['planes'].filter(mes=context['mes'])
+    return render(request, 'presupuesto/configuracion.html', context)

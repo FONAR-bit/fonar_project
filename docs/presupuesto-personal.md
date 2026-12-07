@@ -6,7 +6,9 @@ deudas ni movimientos. No se importan los datos personales del Excel de referenc
 ## Uso
 
 1. Crear conceptos propios de ingreso, gasto, ahorro o impuesto.
-2. Planificar importes en COP por concepto, año y mes. Guardar nuevamente un
+2. En **Planificación**, registrar importes COP o USD por concepto, año y mes.
+   Para USD indicar la TRM presupuestada (COP por dólar). El importe original y
+   esa TRM se conservan; el resumen usa su equivalente COP. Guardar nuevamente un
    período reemplaza su importe. La casilla de repetición reemplaza los meses
    restantes del mismo año, incluyendo el mes seleccionado.
 3. Seleccionar año y mes. La tabla principal muestra todos los conceptos activos,
@@ -15,16 +17,21 @@ deudas ni movimientos. No se importan los datos personales del Excel de referenc
    reemplaza el importe; no lo acumula. Vaciar un valor lo establece en cero.
 4. Los ingresos admiten descuentos en moneda original; USD se convierte mediante
    COP/USD y COP usa tasa 1. El detalle de cada fila permite seleccionar deuda,
-   tasa y nota. La diferencia se previsualiza mientras se edita; los indicadores
+   nota y descuentos. La TRM de ejecución se edita directamente en una columna
+   visible junto a la moneda. Al cambiar de COP a USD se exige ingresar la TRM,
+   evitando una conversión accidental 1 a 1. La diferencia se previsualiza mientras se edita; los indicadores
    y saldos muestran los datos guardados hasta guardar de nuevo el mes.
 5. Para deudas, registrar primero saldo inicial de capital y fecha en COP.
    En la tabla mensual seleccionar la deuda y registrar valor = capital + intereses
    con un concepto de gasto COP. Solo el capital reduce la deuda. La columna de
    saldo al mes incluye abonos hasta el último día del mes; la sección de deudas
    y la tarjeta superior muestran el saldo actual de todos los períodos.
-6. Todo el año presenta el resumen de consulta; seleccionar un mes para editar.
+6. Conceptos, deudas y planificación están en pantallas propias, accesibles
+   desde la navegación de Mi presupuesto. La página principal muestra únicamente
+   indicadores, tabla mensual o resumen anual.
+7. Todo el año presenta el resumen de consulta; seleccionar un mes para editar.
    El presupuesto se ajusta con el botón de planificación. Sus valores pueden
-   eliminarse desde el detalle del resumen anual.
+   eliminarse desde la pantalla de Planificación, que permite editar importe, moneda y TRM.
 
 Los conceptos usados no pueden cambiar de tipo ni eliminarse. Pueden desactivarse
 conservando el historial: no aparecen como filas editables, pero sus valores
@@ -80,9 +87,10 @@ cualquier consulta. Las pruebas no leen ni escriben en Railway. El servicio usa
 transacciones y bloqueos de deuda en PostgreSQL para serializar abonos; SQLite
 no verifica el comportamiento de esos bloqueos concurrentes.
 
-Validación de esta entrega: 28 pruebas automáticas, incluidos precarga mensual,
+Validación de esta entrega: 32 pruebas automáticas, incluidos precarga mensual,
 reemplazo, cero, doble guardado, aislamiento, moneda, conservación del historial,
-validación conjunta de deuda y conflictos entre pestañas. Pendiente: inspección visual en navegador de escritorio y
+validación conjunta de deuda, conflictos entre pestañas, moneda/TRM del
+presupuesto, conversión COP, repetición y aislamiento de las nuevas pantallas. Pendiente: inspección visual en navegador de escritorio y
 celular, y prueba de concurrencia en PostgreSQL. El navegador del entorno de
 preparación no estuvo disponible.
 
@@ -104,7 +112,7 @@ migración. La comprobación de migraciones del módulo `presupuesto` debe pasar
 3. En el proceso de despliegue de Railway, ejecutar antes de servir la nueva
    versión: `python manage.py migrate --noinput`. El `Procfile` actual solo
    inicia Gunicorn y no ejecuta migraciones.
-4. Verificar las migraciones del módulo, incluida `0002_ejecucionmensual`; iniciar
+4. Verificar las migraciones del módulo, incluidas `0002_ejecucionmensual` y `0003_presupuestomensual_moneda_and_more`; iniciar
    sesión como socio y completar concepto → presupuesto → tabla mensual → resumen.
 5. Confirmar que otro socio no ve el registro y que el administrador recibe 403
    al abrir su URL. Validar también los formularios desde un celular.
@@ -114,3 +122,9 @@ ni las tablas de aportes, pagos, préstamos o balance del fondo. Para retirar
 temporalmente la función, se puede revertir el código conservando las tablas;
 no revertir la migración en producción sin respaldo porque borraría los
 presupuestos registrados.
+
+La migración 0003 agrega moneda y TRM al presupuesto. Los importes anteriores
+conservan su valor original como COP con tasa 1. La TRM presupuestada se mantiene
+separada de la TRM ejecutada: la variación del cambio también se refleja en la
+comparación COP. Una fila aún sin ejecutar toma como sugerencia la moneda y TRM
+del presupuesto; al guardar, se conserva la tasa de ejecución elegida.

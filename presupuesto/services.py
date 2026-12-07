@@ -24,9 +24,11 @@ def resumen(usuario, anio, mes):
     if mes:
         previstos = previstos.filter(mes=mes)
     plan = {}
+    detalle_plan = {}
     real = {}
     for p in previstos:
-        plan[p.concepto_id] = plan.get(p.concepto_id, Decimal('0')) + p.monto
+        plan[p.concepto_id] = plan.get(p.concepto_id, Decimal('0')) + p.valor_cop
+        detalle_plan[p.concepto_id] = p if mes else None
     monthly = {i: {'mes': i, 'ingresos': Decimal('0'), 'salidas': Decimal('0')} for i in range(1, 13)}
     for m in movimientos:
         real[m.concepto_id] = real.get(m.concepto_id, Decimal('0')) + m.valor_cop
@@ -38,7 +40,7 @@ def resumen(usuario, anio, mes):
     for c in conceptos:
         p, r = plan.get(c.pk, Decimal('0')), real.get(c.pk, Decimal('0'))
         favorable = r >= p if c.tipo == 'ingreso' else r <= p
-        rows.append({'concepto': c, 'previsto': p, 'real': r, 'diferencia': p-r, 'favorable': favorable,
+        rows.append({'concepto': c, 'previsto': p, 'plan_original': detalle_plan.get(c.pk), 'real': r, 'diferencia': p-r, 'favorable': favorable,
                      'porcentaje': min(100, max(0, int(r/p*100))) if p else (100 if r else 0)})
         totals[c.tipo] += r
         if c.tipo == 'ingreso':

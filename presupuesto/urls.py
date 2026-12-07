@@ -4,6 +4,10 @@ from . import views
 app_name = 'presupuesto'
 urlpatterns = [
     path('', views.inicio, name='inicio'),
+    path('conceptos/', views.configuracion, {'seccion': 'conceptos'}, name='conceptos'),
+    path('deudas/', views.configuracion, {'seccion': 'deudas'}, name='deudas'),
+    path('planes/', views.configuracion, {'seccion': 'planes'}, name='planes'),
+    path('plan/<int:pk>/', views.planificar, name='plan_editar'),
     path('concepto/nuevo/', views.concepto, name='concepto_nuevo'),
     path('concepto/<int:pk>/', views.concepto, name='concepto_editar'),
     path('planificar/', views.planificar, name='planificar'),
