@@ -88,13 +88,12 @@ class EjecucionForm(StyledForm):
 
     class Meta:
         model = EjecucionMensual
-        fields = ['monto', 'moneda', 'tasa_cambio', 'descuentos', 'deuda', 'capital', 'intereses', 'nota']
+        fields = ['monto', 'moneda', 'tasa_cambio', 'descuentos', 'capital', 'intereses', 'saldo_deuda', 'nota']
         labels = {'monto': 'Valor del mes', 'tasa_cambio': 'COP por USD', 'capital': 'Abono a capital',
-                  'intereses': 'Intereses', 'descuentos': 'Descuentos', 'deuda': 'Deuda asociada'}
+                  'intereses': 'Intereses', 'descuentos': 'Descuentos', 'saldo_deuda': 'Saldo al mes COP'}
 
     def __init__(self, *args, usuario, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['deuda'].queryset = Deuda.objects.filter(usuario=usuario)
         for name in ['monto', 'capital', 'intereses', 'descuentos', 'tasa_cambio']:
             self.fields[name].required = False
         for name, field in self.fields.items():

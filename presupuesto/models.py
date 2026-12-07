@@ -151,6 +151,8 @@ class EjecucionMensual(models.Model):
     deuda = models.ForeignKey(Deuda, on_delete=models.PROTECT, null=True, blank=True, related_name='ejecuciones')
     capital = models.DecimalField(max_digits=16, decimal_places=2, default=0, validators=[MinValueValidator(ZERO)])
     intereses = models.DecimalField(max_digits=16, decimal_places=2, default=0, validators=[MinValueValidator(ZERO)])
+    saldo_deuda = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True,
+                                    validators=[MinValueValidator(ZERO)])
     nota = models.CharField(max_length=300, blank=True)
 
     class Meta:
@@ -180,17 +182,9 @@ class EjecucionMensual(models.Model):
                 errors['descuentos'] = 'Los descuentos no pueden superar el valor.'
             if self.concepto_id and self.concepto.tipo != 'ingreso' and self.descuentos:
                 errors['descuentos'] = 'Los descuentos solo aplican a ingresos.'
-        if self.deuda_id:
-            if self.deuda.usuario_id != self.concepto.usuario_id:
-                errors['deuda'] = 'Selecciona una deuda propia.'
-            if self.moneda != 'COP' or self.concepto.tipo != 'gasto':
-                errors['deuda'] = 'Los pagos de deuda requieren un concepto de gasto en COP.'
-            if self.anio and self.mes and self.fecha < self.deuda.fecha_inicial:
-                errors['deuda'] = 'El mes no puede ser anterior al saldo inicial de la deuda.'
-            if self.capital is not None and self.intereses is not None and self.monto is not None:
-                if self.capital + self.intereses != self.monto:
-                    errors['capital'] = 'Capital más intereses debe ser igual al valor mensual.'
-        elif self.capital or self.intereses:
-            errors['deuda'] = 'Selecciona una deuda para registrar capital o intereses.'
+        if self.concepto_id and self.concepto.tipo != 'gasto' and self.saldo_deuda is not None:
+            errors['saldo_deuda'] = 'El saldo de deuda corresponde a un concepto de gasto.'
+        # Capital e intereses son datos informativos del mes. El saldo se declara
+        # directamente y no se calcula a partir de una deuda configurada aparte.
         if errors:
             raise ValidationError(errors)

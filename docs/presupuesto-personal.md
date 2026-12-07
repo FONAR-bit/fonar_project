@@ -1,7 +1,7 @@
 # Presupuesto personal
 
 El socio dispone de `/mi-presupuesto/`. Cada cuenta comienza sin conceptos,
-deudas ni movimientos. No se importan los datos personales del Excel de referencia.
+valores ni saldos mensuales. No se importan los datos personales del Excel de referencia.
 
 ## Uso
 
@@ -16,19 +16,25 @@ deudas ni movimientos. No se importan los datos personales del Excel de referenc
    valor total del mes en cada fila y pulsar **Guardar mes**. Guardar otra vez
    reemplaza el importe; no lo acumula. Vaciar un valor lo establece en cero.
 4. Los ingresos admiten descuentos en moneda original; USD se convierte mediante
-   COP/USD y COP usa tasa 1. El detalle de cada fila permite seleccionar deuda,
-   nota y descuentos. La TRM de ejecución se edita directamente en una columna
+   COP/USD y COP usa tasa 1. El detalle de cada fila permite registrar nota y descuentos. La TRM de ejecución se edita directamente en una columna
    visible junto a la moneda. Al cambiar de COP a USD se exige ingresar la TRM,
    evitando una conversión accidental 1 a 1. La diferencia se previsualiza mientras se edita; los indicadores
    y saldos muestran los datos guardados hasta guardar de nuevo el mes.
-5. Para deudas, registrar primero saldo inicial de capital y fecha en COP.
-   En la tabla mensual seleccionar la deuda y registrar valor = capital + intereses
-   con un concepto de gasto COP. Solo el capital reduce la deuda. La columna de
-   saldo al mes incluye abonos hasta el último día del mes; la sección de deudas
-   y la tarjeta superior muestran el saldo actual de todos los períodos.
-6. Conceptos, deudas y planificación están en pantallas propias, accesibles
-   desde la navegación de Mi presupuesto. La página principal muestra únicamente
-   indicadores, tabla mensual o resumen anual.
+5. En los conceptos de gasto, ingresar **Saldo al mes COP** manualmente. Es el
+   saldo de deuda declarado para ese concepto y mes. Vacío significa sin informar;
+   cero significa deuda pagada. Capital e intereses son informativos, no requieren
+   crear una deuda aparte y no recalculan automáticamente ese saldo ni generan
+   salidas adicionales.
+6. La tarjeta **Deuda de capital actual** suma los saldos declarados del mes
+   cronológicamente más reciente con al menos un saldo informado, de todos los
+   años del socio, e indica ese período. No suma varios meses ni arrastra saldos
+   de conceptos de meses anteriores a esa foto. Guardar solo ingresos o gastos
+   en un mes sin saldos no cambia la última foto de deuda. Para una foto completa,
+   diligenciar en ese mes todos los conceptos con deuda. Cambiar el filtro de
+   consulta no cambia esa tarjeta; las filas sí muestran el saldo de su mes.
+   La sección Deudas se retiró de la navegación y su URL de lista redirige al
+   resumen. Los datos de la configuración anterior se conservan sin usarlos como
+   fuente de la tarjeta ni trasladarlos automáticamente a los saldos manuales.
 7. Todo el año presenta el resumen de consulta; seleccionar un mes para editar.
    El presupuesto se ajusta con el botón de planificación. Sus valores pueden
    eliminarse desde la pantalla de Planificación, que permite editar importe, moneda y TRM.
@@ -46,16 +52,20 @@ mismo concepto y período. Al editarlo, el nuevo total tiene prioridad en resúm
 **y** abonos a capital, sin duplicar los registros anteriores. Los datos de otros
 meses, años y socios permanecen independientes.
 
-Si un registro anterior contiene varios movimientos sin deuda, se presenta el
-total consolidado en COP. Si contiene movimientos de la misma deuda, se suman
-capital e intereses. Si un concepto contiene varias deudas distintas en el mismo
-mes, su total se conserva en consulta para no reasignar capital de forma ambigua;
-para los meses siguientes deben usarse conceptos separados por deuda.
+Los registros anteriores se consolidan en COP por concepto/mes, incluyendo sus
+capitales e intereses informativos; no se borran ni se suman otra vez al guardar
+un nuevo total mensual. La migración 0004 agrega un saldo nullable, inicialmente
+vacío para los registros existentes. Los saldos de la configuración histórica
+no se convierten automáticamente: el socio declara el saldo que corresponde.
 
-El guardado valida todas las filas antes de escribir y comprueba conjuntamente
-los abonos de deudas compartidas. Una fila inválida impide guardar todo el lote.
-Una revisión de los datos impide sobrescribir silenciosamente cambios realizados
-por otra pestaña. Ante un conflicto se debe recargar el mes.
+El guardado valida todas las filas antes de escribir. Una fila inválida impide
+guardar todo el lote. Una revisión de los datos impide sobrescribir silenciosamente
+cambios realizados por otra pestaña; ante un conflicto se debe recargar el mes.
+
+La tabla alterna filas gris suave y blanco. La diferencia COP es verde cuando
+el gasto está por debajo del presupuesto o el ingreso por encima; es roja en el
+caso inverso y neutra cuando los importes son iguales. Ahorros e impuestos siguen
+el criterio de salida. El color cambia también durante la edición.
 
 ## Privacidad
 
@@ -84,12 +94,12 @@ python -m venv .venv
 
 `test_settings` reemplaza la conexión por SQLite en memoria antes de ejecutar
 cualquier consulta. Las pruebas no leen ni escriben en Railway. El servicio usa
-transacciones y bloqueos de deuda en PostgreSQL para serializar abonos; SQLite
+transacciones y bloqueo del usuario en PostgreSQL para serializar guardados; SQLite
 no verifica el comportamiento de esos bloqueos concurrentes.
 
-Validación de esta entrega: 32 pruebas automáticas, incluidos precarga mensual,
+Validación de esta entrega: 35 pruebas automáticas, incluidos precarga mensual,
 reemplazo, cero, doble guardado, aislamiento, moneda, conservación del historial,
-validación conjunta de deuda, conflictos entre pestañas, moneda/TRM del
+saldos manuales (cero/vacío/último mes/año), colores, conflictos entre pestañas, moneda/TRM del
 presupuesto, conversión COP, repetición y aislamiento de las nuevas pantallas. Pendiente: inspección visual en navegador de escritorio y
 celular, y prueba de concurrencia en PostgreSQL. El navegador del entorno de
 preparación no estuvo disponible.
@@ -112,7 +122,7 @@ migración. La comprobación de migraciones del módulo `presupuesto` debe pasar
 3. En el proceso de despliegue de Railway, ejecutar antes de servir la nueva
    versión: `python manage.py migrate --noinput`. El `Procfile` actual solo
    inicia Gunicorn y no ejecuta migraciones.
-4. Verificar las migraciones del módulo, incluidas `0002_ejecucionmensual` y `0003_presupuestomensual_moneda_and_more`; iniciar
+4. Verificar las migraciones del módulo, incluidas `0002_ejecucionmensual` , `0003_presupuestomensual_moneda_and_more` y `0004_ejecucionmensual_saldo_deuda`; iniciar
    sesión como socio y completar concepto → presupuesto → tabla mensual → resumen.
 5. Confirmar que otro socio no ve el registro y que el administrador recibe 403
    al abrir su URL. Validar también los formularios desde un celular.

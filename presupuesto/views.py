@@ -34,24 +34,22 @@ def filas_mensuales(request, context):
     anteriores = {}
     for m in movimientos_efectivos(request.user, anio, mes):
         anteriores.setdefault(m.concepto_id, []).append(m)
-    efectivos = movimientos_efectivos(request.user)
     filas = []
     for fila in context['filas']:
         concepto = fila['concepto']
         if not concepto.activo:
             continue
         registros = anteriores.get(concepto.pk, [])
-        bloqueada = len(registros) > 1 and any(m.deuda_id for m in registros) and len({m.deuda_id for m in registros}) > 1
+        bloqueada = False
         instance = next((m for m in registros if isinstance(m, EjecucionMensual)), None)
         initial = {}
         if instance is None:
             instance = EjecucionMensual(concepto=concepto, anio=anio, mes=mes)
             if len(registros) == 1:
                 for field in EjecucionForm.Meta.fields:
-                    setattr(instance, field, getattr(registros[0], field))
+                    setattr(instance, field, getattr(registros[0], field, None))
             elif registros and not bloqueada:
                 instance.monto = sum((m.valor_cop for m in registros), ZERO)
-                instance.deuda_id = registros[0].deuda_id
                 instance.capital = sum((m.capital for m in registros), ZERO)
                 instance.intereses = sum((m.intereses for m in registros), ZERO)
                 instance.nota = 'Total mensual consolidado de registros anteriores.'
@@ -63,12 +61,7 @@ def filas_mensuales(request, context):
                     instance.tasa_cambio = plan.tasa_cambio
         form = EjecucionForm(request.POST if request.method == 'POST' else None, instance=instance,
                              initial=initial, prefix=f'c{concepto.pk}', usuario=request.user)
-        saldos = {}
-        for m in registros:
-            if m.deuda_id:
-                pagado = sum((p.capital for p in efectivos if p.deuda_id == m.deuda_id and p.fecha <= instance.fecha), ZERO)
-                saldos[m.deuda_id] = (m.deuda.nombre, m.deuda.saldo_inicial - pagado)
-        filas.append({**fila, 'form': form, 'bloqueada': bloqueada, 'saldos': list(saldos.values()),
+        filas.append({**fila, 'form': form, 'bloqueada': bloqueada, 'saldos': [],
                       'consolidada': len(registros) > 1, 'sin_datos': not registros})
     return filas
 
@@ -112,7 +105,6 @@ def inicio(request):
         except (ValueError, TypeError):
             return HttpResponseBadRequest('Período inválido.')
         get_user_model().objects.select_for_update().get(pk=request.user.pk)
-        list(Deuda.objects.select_for_update().filter(usuario=request.user).order_by('pk'))
     context.update(resumen(request.user, context['anio'], context['mes']))
     context['revision'] = revision_tabla(request.user)
     status = 200
@@ -127,21 +119,10 @@ def inicio(request):
             status = 409
         elif all(validas):
             cambios = [f['form'] for f in filas if f['form'].has_changed()]
-            claves = {(f.instance.concepto_id, f.instance.anio, f.instance.mes) for f in cambios}
-            final = [m for m in movimientos_efectivos(request.user)
-                     if (m.concepto_id, m.fecha.year, m.fecha.month) not in claves]
-            final += [f.instance for f in cambios]
-            for d in Deuda.objects.filter(usuario=request.user):
-                if sum((m.capital for m in final if m.deuda_id == d.pk), ZERO) > d.saldo_inicial:
-                    for form in cambios:
-                        if form.instance.deuda_id == d.pk:
-                            form.add_error('capital', f'Los abonos del mes superan el saldo de {d.nombre}.')
-            if not any(f.errors for f in cambios):
-                for form in cambios:
-                    form.save()
-                messages.success(request, 'Valores del mes guardados. Se reemplazaron los importes, sin acumularlos.')
-                return redirect(f"{reverse('presupuesto:inicio')}?anio={context['anio']}&mes={context['mes']}#comparacion")
-            context['error_tabla'] = 'Revisa los abonos a capital. No se guardó ninguna fila.'
+            for form in cambios:
+                form.save()
+            messages.success(request, 'Valores y saldos del mes guardados. Se reemplazaron los importes, sin acumularlos.')
+            return redirect(f"{reverse('presupuesto:inicio')}?anio={context['anio']}&mes={context['mes']}#comparacion")
         else:
             context['error_tabla'] = 'Revisa los campos señalados. No se guardó ninguna fila.'
     context.pop('movimientos')
@@ -254,6 +235,8 @@ def eliminar(request, tipo, pk):
 @privado
 @require_http_methods(['GET'])
 def configuracion(request, seccion):
+    if seccion == 'deudas':
+        return redirect('presupuesto:inicio')
     context = periodo(request)
     context['seccion'] = seccion
     context['conceptos'] = Concepto.objects.filter(usuario=request.user)

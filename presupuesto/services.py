@@ -48,8 +48,12 @@ def resumen(usuario, anio, mes):
         else:
             previsto_salida += p
     salidas = totals['gasto'] + totals['ahorro'] + totals['impuesto']
+    declarados = EjecucionMensual.objects.filter(concepto__usuario=usuario, concepto__tipo='gasto', saldo_deuda__isnull=False)
+    ultimo = declarados.order_by('-anio', '-mes').first()
+    deuda_total = sum((m.saldo_deuda for m in declarados.filter(anio=ultimo.anio, mes=ultimo.mes)), Decimal('0')) if ultimo else Decimal('0')
     return {'filas': rows, 'movimientos': movimientos, 'totales': totals, 'salidas': salidas,
             'disponible': totals['ingreso']-salidas, 'previsto_ingreso': previsto_ingreso,
             'previsto_salida': previsto_salida, 'diferencia_salidas': previsto_salida-salidas,
-            'deuda_total': sum((d.saldo for d in Deuda.objects.filter(usuario=usuario)), Decimal('0')),
+            'deuda_total': deuda_total,
+            'deuda_periodo': f'{ultimo.mes:02d}/{ultimo.anio}' if ultimo else None,
             'mensual': list(monthly.values())}
