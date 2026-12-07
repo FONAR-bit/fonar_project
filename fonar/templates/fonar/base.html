@@ -28,7 +28,7 @@
             <div class="collapse navbar-collapse" id="navbarNav">
                 <ul class="navbar-nav ms-auto">
                     {% if user.is_authenticated %}
-                        {% if not user.is_staff and not user.is_superuser and not user.is_admin %}
+                        {% if user.tipo_usuario == 'asociado' and not user.is_staff and not user.is_superuser and not user.is_admin %}
                         <li class="nav-item">
                             <a class="nav-link" href="{% url 'presupuesto:inicio' %}"><i class="bi bi-wallet2"></i> Mi presupuesto</a>
                         </li>

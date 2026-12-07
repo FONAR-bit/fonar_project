@@ -22,8 +22,9 @@ def privado(view):
     @login_required
     @wraps(view)
     def wrapper(request, *args, **kwargs):
-        if request.user.is_staff or request.user.is_superuser or request.user.is_admin:
-            raise PermissionDenied('El presupuesto personal es exclusivo de las cuentas de usuario.')
+        if (request.user.tipo_usuario != 'asociado' or request.user.is_staff
+                or request.user.is_superuser or request.user.is_admin):
+            raise PermissionDenied('El presupuesto personal es exclusivo de los socios.')
         return view(request, *args, **kwargs)
     return wrapper
 

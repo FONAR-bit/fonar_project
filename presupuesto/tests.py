@@ -53,6 +53,30 @@ class PresupuestoTests(TestCase):
                 with self.subTest(name=name, method=method):
                     self.assertEqual(getattr(self.client, method)(reverse('presupuesto:'+name, args=args)).status_code, 403)
 
+    def test_third_party_cannot_read_or_write_any_route_or_see_menu(self):
+        tercero = get_user_model().objects.create_user(username='tercero_test', tipo_usuario='tercero')
+        # La comprobación se realiza en cada petición, incluso si cambia el tipo
+        # de una cuenta que ya tenía presupuesto.
+        concepto = Concepto.objects.create(usuario=tercero, nombre='Historial tercero', tipo='gasto')
+        deuda = Deuda.objects.create(usuario=tercero, nombre='Deuda tercero', fecha_inicial=date(2026, 1, 1), saldo_inicial=1000)
+        mov = Movimiento.objects.create(concepto=concepto, fecha=date(2026, 6, 1), monto=20)
+        plan = PresupuestoMensual.objects.create(concepto=concepto, anio=2026, mes=6, monto=100)
+        self.client.force_login(tercero)
+        routes = [('inicio', []), ('concepto_nuevo', []), ('concepto_editar', [concepto.pk]),
+                  ('planificar', []), ('deuda_nueva', []), ('deuda_editar', [deuda.pk]),
+                  ('movimiento_nuevo', []), ('movimiento_editar', [mov.pk])]
+        routes += [('eliminar', [tipo, obj.pk]) for tipo, obj in
+                   [('concepto', concepto), ('deuda', deuda), ('movimiento', mov), ('presupuesto', plan)]]
+        for name, args in routes:
+            for method in ['get', 'post']:
+                with self.subTest(name=name, method=method):
+                    response = getattr(self.client, method)(reverse('presupuesto:'+name, args=args))
+                    self.assertEqual(response.status_code, 403)
+        self.assertNotContains(self.client.get(reverse('inicio')), 'Mi presupuesto')
+        self.assertTrue(Movimiento.objects.filter(pk=mov.pk).exists())
+        self.client.force_login(self.uno)
+        self.assertContains(self.client.get(reverse('inicio')), 'Mi presupuesto')
+
     def test_all_admin_flags_block_access(self):
         for flag in ['is_staff', 'is_admin', 'is_superuser']:
             user = get_user_model().objects.create_user(username='flag_'+flag, **{flag: True})

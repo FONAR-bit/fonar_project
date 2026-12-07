@@ -28,6 +28,9 @@ pueden corregirse o eliminarse y el saldo se calcula nuevamente.
 
 ## Privacidad
 
+El módulo es exclusivo de socios (`tipo_usuario = asociado`). Las cuentas de
+terceros no ven el menú y reciben 403 en todas sus rutas, incluso con registros
+previos. No se eliminan esos registros si cambia el tipo de usuario.
 Todas las vistas exigen sesión y niegan acceso a `is_admin`, `is_staff` e
 `is_superuser`. Las consultas y los selectores se restringen al propietario;
 los identificadores de otro socio devuelven 404. Los modelos no se registran
@@ -53,7 +56,7 @@ cualquier consulta. Las pruebas no leen ni escriben en Railway. El servicio usa
 transacciones y bloqueos de deuda en PostgreSQL para serializar abonos; SQLite
 no verifica el comportamiento de esos bloqueos concurrentes.
 
-Validación de esta entrega: 18 pruebas automáticas y cuatro vistas renderizadas
+Validación de esta entrega: 19 pruebas automáticas y cuatro vistas renderizadas
 con datos ficticios. Pendiente: inspección visual en navegador de escritorio y
 celular, y prueba de concurrencia en PostgreSQL. El navegador del entorno de
 preparación no estuvo disponible.
