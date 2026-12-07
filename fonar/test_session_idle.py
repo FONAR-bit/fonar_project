@@ -18,12 +18,12 @@ class IdleTimeoutTests(TestCase):
         session[KEY] = value
         session.save()
 
-    def test_600_seconds_is_allowed_but_more_than_600_logs_out(self):
+    def test_300_seconds_is_allowed_but_more_than_300_logs_out(self):
         self.client.force_login(self.user)
         self.stamp(1000)
-        with patch('fonar.session_idle.time.time', return_value=1600):
+        with patch('fonar.session_idle.time.time', return_value=1300):
             self.assertEqual(self.client.get(reverse('session_status')).status_code, 200)
-        with patch('fonar.session_idle.time.time', return_value=1600.1):
+        with patch('fonar.session_idle.time.time', return_value=1300.1):
             self.assertEqual(self.client.get(reverse('session_status')).status_code, 401)
         self.assertNotIn(SESSION_KEY, self.client.session)
 
@@ -31,21 +31,21 @@ class IdleTimeoutTests(TestCase):
         self.client.force_login(self.user)
         self.stamp(1000)
         with patch('fonar.session_idle.time.time', return_value=1200):
-            self.assertEqual(self.client.get(reverse('session_status')).json()['remaining'], 400)
+            self.assertEqual(self.client.get(reverse('session_status')).json()['remaining'], 100)
         self.assertEqual(self.client.session[KEY], 1000)
-        with patch('fonar.session_idle.time.time', return_value=1500):
+        with patch('fonar.session_idle.time.time', return_value=1250):
             self.assertEqual(self.client.post(reverse('session_activity')).status_code, 200)
-        self.assertEqual(self.client.session[KEY], 1500)
-        with patch('fonar.session_idle.time.time', return_value=1700):
+        self.assertEqual(self.client.session[KEY], 1250)
+        with patch('fonar.session_idle.time.time', return_value=1400):
             self.assertEqual(self.client.get(reverse('session_status')).status_code, 200)
-        self.assertEqual(self.client.session[KEY], 1500)
+        self.assertEqual(self.client.session[KEY], 1250)
 
     def test_expired_forms_cannot_save_and_admin_redirects_match_interface(self):
         for user, path, login in [(self.user, reverse('presupuesto:concepto_nuevo'), reverse('login')),
                                  (self.admin, reverse('dashboard:home'), reverse('dashboard:admin-login')),
                                  (self.admin, reverse('admin:index'), reverse('admin:login'))]:
             self.client.force_login(user)
-            self.stamp(time.time()-601)
+            self.stamp(time.time()-301)
             response = self.client.post(path, {'nombre':'No guardar', 'tipo':'gasto', 'activo':'on'})
             self.assertRedirects(response, login+'?expired=1', fetch_redirect_response=False)
             self.assertNotIn(SESSION_KEY, self.client.session)
@@ -57,18 +57,18 @@ class IdleTimeoutTests(TestCase):
         client.force_login(self.user)
         self.assertEqual(client.post(reverse('session_activity')).status_code,403)
         self.client.force_login(self.user)
-        self.stamp(time.time()-601)
+        self.stamp(time.time()-301)
         self.assertEqual(self.client.post(reverse('session_activity')).status_code,401)
         self.assertNotIn(SESSION_KEY,self.client.session)
 
     def test_active_navigation_renews_and_financial_responses_are_not_cached(self):
         self.client.force_login(self.user)
-        self.stamp(time.time()-500)
+        self.stamp(time.time()-250)
         response = self.client.get(reverse('inicio'))
         self.assertEqual(response.status_code,200)
         self.assertIn('no-store',response['Cache-Control'])
         self.assertGreater(self.client.session[KEY],time.time()-10)
-        self.assertEqual(self.client.session.get_expiry_age(),600)
+        self.assertEqual(self.client.session.get_expiry_age(),300)
         self.assertContains(response,'js/session-idle.js')
         self.client.force_login(self.admin)
         response = self.client.get(reverse('admin:index'))

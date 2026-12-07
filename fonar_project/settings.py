@@ -110,7 +110,7 @@ CSRF_TRUSTED_ORIGINS = [
 ]
 
 
-# Ten-minute sliding idle timeout, enforced on the server for every interface.
-SESSION_IDLE_TIMEOUT = 600
-SESSION_COOKIE_AGE = 600
+# Five-minute sliding idle timeout, enforced on the server for every interface.
+SESSION_IDLE_TIMEOUT = 300
+SESSION_COOKIE_AGE = 300
 SESSION_SAVE_EVERY_REQUEST = False

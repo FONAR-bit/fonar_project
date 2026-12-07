@@ -5,7 +5,7 @@
   const statusURL = script.dataset.status;
   const activityURL = script.dataset.activity;
   const loginURL = script.dataset.login;
-  let busy = false, dirty = false, expired = false, deadline = Date.now() + 600000;
+  let busy = false, dirty = false, expired = false, deadline = Date.now() + 300000;
   let lastSent = 0, checkTimer;
   const cover = document.createElement('div');
   cover.setAttribute('role', 'status');
