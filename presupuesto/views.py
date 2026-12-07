@@ -2,8 +2,8 @@ from functools import wraps
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
-from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404, redirect, render
@@ -12,9 +12,61 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, MESES
-from .models import Concepto, Deuda, Movimiento, PresupuestoMensual
-from .services import resumen
+from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, EjecucionForm, MESES
+from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, ZERO
+from .services import resumen, movimientos_efectivos
+
+
+def revision_tabla(usuario):
+    import hashlib
+    import json
+    from django.core.serializers.json import DjangoJSONEncoder
+    data = [list(Concepto.objects.filter(usuario=usuario).order_by('pk').values()),
+            list(EjecucionMensual.objects.filter(concepto__usuario=usuario).order_by('pk').values()),
+            list(Movimiento.objects.filter(concepto__usuario=usuario).order_by('pk').values()),
+            list(Deuda.objects.filter(usuario=usuario).order_by('pk').values()),
+            list(PresupuestoMensual.objects.filter(concepto__usuario=usuario).order_by('pk').values())]
+    return hashlib.sha256(json.dumps(data, cls=DjangoJSONEncoder, sort_keys=True).encode()).hexdigest()
+
+
+def filas_mensuales(request, context):
+    anio, mes = context['anio'], context['mes']
+    anteriores = {}
+    for m in movimientos_efectivos(request.user, anio, mes):
+        anteriores.setdefault(m.concepto_id, []).append(m)
+    efectivos = movimientos_efectivos(request.user)
+    filas = []
+    for fila in context['filas']:
+        concepto = fila['concepto']
+        if not concepto.activo:
+            continue
+        registros = anteriores.get(concepto.pk, [])
+        bloqueada = len(registros) > 1 and any(m.deuda_id for m in registros) and len({m.deuda_id for m in registros}) > 1
+        instance = next((m for m in registros if isinstance(m, EjecucionMensual)), None)
+        initial = {}
+        if instance is None:
+            instance = EjecucionMensual(concepto=concepto, anio=anio, mes=mes)
+            if len(registros) == 1:
+                for field in EjecucionForm.Meta.fields:
+                    setattr(instance, field, getattr(registros[0], field))
+            elif registros and not bloqueada:
+                instance.monto = sum((m.valor_cop for m in registros), ZERO)
+                instance.deuda_id = registros[0].deuda_id
+                instance.capital = sum((m.capital for m in registros), ZERO)
+                instance.intereses = sum((m.intereses for m in registros), ZERO)
+                instance.nota = 'Total mensual consolidado de registros anteriores.'
+            else:
+                initial['monto'] = None
+        form = EjecucionForm(request.POST if request.method == 'POST' else None, instance=instance,
+                             initial=initial, prefix=f'c{concepto.pk}', usuario=request.user)
+        saldos = {}
+        for m in registros:
+            if m.deuda_id:
+                pagado = sum((p.capital for p in efectivos if p.deuda_id == m.deuda_id and p.fecha <= instance.fecha), ZERO)
+                saldos[m.deuda_id] = (m.deuda.nombre, m.deuda.saldo_inicial - pagado)
+        filas.append({**fila, 'form': form, 'bloqueada': bloqueada, 'saldos': list(saldos.values()),
+                      'consolidada': len(registros) > 1, 'sin_datos': not registros})
+    return filas
 
 
 def privado(view):
@@ -43,17 +95,58 @@ def periodo(request):
 
 
 @privado
-@require_http_methods(['GET'])
+@require_http_methods(['GET', 'POST'])
+@transaction.atomic
 def inicio(request):
     context = periodo(request)
+    if request.method == 'POST':
+        from django.http import HttpResponseBadRequest
+        try:
+            if (int(request.GET.get('anio', 0)) != context['anio']
+                    or int(request.GET.get('mes', 0)) != context['mes'] or not context['mes']):
+                return HttpResponseBadRequest('Selecciona un mes y año válidos para guardar.')
+        except (ValueError, TypeError):
+            return HttpResponseBadRequest('Período inválido.')
+        get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        list(Deuda.objects.select_for_update().filter(usuario=request.user).order_by('pk'))
     context.update(resumen(request.user, context['anio'], context['mes']))
-    context['pagina'] = Paginator(context.pop('movimientos'), 20).get_page(request.GET.get('pagina'))
+    context['revision'] = revision_tabla(request.user)
+    status = 200
+    if context['mes']:
+        context['tabla_mes'] = filas_mensuales(request, context)
+    if request.method == 'POST':
+        filas = [f for f in context['tabla_mes'] if not f['bloqueada']]
+        validas = [f['form'].is_valid() for f in filas]
+        if request.POST.get('revision') != context['revision']:
+            context['error_tabla'] = 'Los datos cambiaron desde que abriste la tabla. Recarga el mes antes de guardar.'
+            context['revision'] = request.POST.get('revision', '')
+            status = 409
+        elif all(validas):
+            cambios = [f['form'] for f in filas if f['form'].has_changed()]
+            claves = {(f.instance.concepto_id, f.instance.anio, f.instance.mes) for f in cambios}
+            final = [m for m in movimientos_efectivos(request.user)
+                     if (m.concepto_id, m.fecha.year, m.fecha.month) not in claves]
+            final += [f.instance for f in cambios]
+            for d in Deuda.objects.filter(usuario=request.user):
+                if sum((m.capital for m in final if m.deuda_id == d.pk), ZERO) > d.saldo_inicial:
+                    for form in cambios:
+                        if form.instance.deuda_id == d.pk:
+                            form.add_error('capital', f'Los abonos del mes superan el saldo de {d.nombre}.')
+            if not any(f.errors for f in cambios):
+                for form in cambios:
+                    form.save()
+                messages.success(request, 'Valores del mes guardados. Se reemplazaron los importes, sin acumularlos.')
+                return redirect(f"{reverse('presupuesto:inicio')}?anio={context['anio']}&mes={context['mes']}#comparacion")
+            context['error_tabla'] = 'Revisa los abonos a capital. No se guardó ninguna fila.'
+        else:
+            context['error_tabla'] = 'Revisa los campos señalados. No se guardó ninguna fila.'
+    context.pop('movimientos')
     context['conceptos'] = Concepto.objects.filter(usuario=request.user)
     context['deudas'] = Deuda.objects.filter(usuario=request.user)
     context['planes'] = PresupuestoMensual.objects.filter(concepto__usuario=request.user, anio=context['anio']).select_related('concepto').order_by('mes', 'concepto__nombre')
     if context['mes']:
         context['planes'] = context['planes'].filter(mes=context['mes'])
-    return render(request, 'presupuesto/inicio.html', context)
+    return render(request, 'presupuesto/inicio.html', context, status=status)
 
 
 @privado
@@ -99,7 +192,7 @@ def deuda(request, pk=None):
             messages.success(request, 'Deuda guardada.')
             return redirect('presupuesto:inicio')
     return render(request, 'presupuesto/form.html', {'form': form, 'titulo': 'Editar deuda' if pk else 'Nueva deuda',
-                  'ayuda': 'Registra el capital que debes a la fecha inicial. Los pagos se descuentan al crear movimientos asociados a esta deuda.'})
+                  'ayuda': 'Registra el capital que debes a la fecha inicial. Después selecciona esta deuda en la fila del concepto y alimenta su capital e intereses en la tabla mensual.'})
 
 
 @privado

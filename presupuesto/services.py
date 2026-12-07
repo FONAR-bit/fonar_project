@@ -1,15 +1,28 @@
 from decimal import Decimal
 
-from .models import Concepto, Deuda, Movimiento, PresupuestoMensual
+from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual
+
+
+def movimientos_efectivos(usuario, anio=None, mes=None):
+    """El total mensual tiene prioridad sobre el registro anterior del mismo período."""
+    mensual = EjecucionMensual.objects.filter(concepto__usuario=usuario).select_related('concepto', 'deuda')
+    anterior = Movimiento.objects.filter(concepto__usuario=usuario).select_related('concepto', 'deuda')
+    if anio:
+        mensual, anterior = mensual.filter(anio=anio), anterior.filter(fecha__year=anio)
+    if mes:
+        mensual, anterior = mensual.filter(mes=mes), anterior.filter(fecha__month=mes)
+    mensual = list(mensual)
+    keys = {(m.concepto_id, m.anio, m.mes) for m in mensual}
+    return sorted(mensual + [m for m in anterior if (m.concepto_id, m.fecha.year, m.fecha.month) not in keys],
+                  key=lambda m: (m.fecha, m.pk or 0), reverse=True)
 
 
 def resumen(usuario, anio, mes):
     conceptos = list(Concepto.objects.filter(usuario=usuario))
     previstos = PresupuestoMensual.objects.filter(concepto__usuario=usuario, anio=anio)
-    movimientos = Movimiento.objects.filter(concepto__usuario=usuario, fecha__year=anio).select_related('concepto', 'deuda')
+    movimientos = movimientos_efectivos(usuario, anio, mes)
     if mes:
         previstos = previstos.filter(mes=mes)
-        movimientos = movimientos.filter(fecha__month=mes)
     plan = {}
     real = {}
     for p in previstos:

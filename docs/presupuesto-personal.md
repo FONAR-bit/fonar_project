@@ -9,22 +9,46 @@ deudas ni movimientos. No se importan los datos personales del Excel de referenc
 2. Planificar importes en COP por concepto, año y mes. Guardar nuevamente un
    período reemplaza su importe. La casilla de repetición reemplaza los meses
    restantes del mismo año, incluyendo el mes seleccionado.
-3. Registrar movimientos con fecha y concepto. Los ingresos pueden tener
-   descuentos en su moneda original. El neto USD se convierte usando COP/USD;
-   los movimientos COP usan tasa 1. Los cálculos mantienen dos decimales.
-4. Para una deuda, registrar su saldo inicial de capital y su fecha en COP.
-   Registrar cada pago como movimiento de gasto COP vinculado a esa deuda:
-   monto = capital + intereses. El saldo descuenta exclusivamente capital.
-   Un pago de deuda ya es una salida y no se suma otra vez.
-5. Consultar un mes o todo el año. Los saldos de deuda muestran todos los pagos
-   registrados, independientemente del período seleccionado. No constituyen
-   un saldo histórico al corte. Los importes presupuestados pueden eliminarse
-   individualmente desde el detalle de comparación.
+3. Seleccionar año y mes. La tabla principal muestra todos los conceptos activos,
+   el presupuesto del período y el total ejecutado ya alimentado. Escribir el
+   valor total del mes en cada fila y pulsar **Guardar mes**. Guardar otra vez
+   reemplaza el importe; no lo acumula. Vaciar un valor lo establece en cero.
+4. Los ingresos admiten descuentos en moneda original; USD se convierte mediante
+   COP/USD y COP usa tasa 1. El detalle de cada fila permite seleccionar deuda,
+   tasa y nota. La diferencia se previsualiza mientras se edita; los indicadores
+   y saldos muestran los datos guardados hasta guardar de nuevo el mes.
+5. Para deudas, registrar primero saldo inicial de capital y fecha en COP.
+   En la tabla mensual seleccionar la deuda y registrar valor = capital + intereses
+   con un concepto de gasto COP. Solo el capital reduce la deuda. La columna de
+   saldo al mes incluye abonos hasta el último día del mes; la sección de deudas
+   y la tarjeta superior muestran el saldo actual de todos los períodos.
+6. Todo el año presenta el resumen de consulta; seleccionar un mes para editar.
+   El presupuesto se ajusta con el botón de planificación. Sus valores pueden
+   eliminarse desde el detalle del resumen anual.
 
 Los conceptos usados no pueden cambiar de tipo ni eliminarse. Pueden desactivarse
-conservando el historial; no estarán disponibles para nuevos movimientos ni planes.
-Las deudas con movimientos asociados no pueden eliminarse. Los movimientos
-pueden corregirse o eliminarse y el saldo se calcula nuevamente.
+conservando el historial: no aparecen como filas editables, pero sus valores
+siguen contando en los resúmenes. Las deudas con historial no pueden eliminarse.
+
+### Compatibilidad con lo ya alimentado
+
+La migración `0002_ejecucionmensual` agrega una tabla con restricción única de
+concepto, año y mes; no borra ni modifica los movimientos anteriores. Mientras
+no exista un valor mensual, se toma el total de los registros anteriores del
+mismo concepto y período. Al editarlo, el nuevo total tiene prioridad en resúmenes
+**y** abonos a capital, sin duplicar los registros anteriores. Los datos de otros
+meses, años y socios permanecen independientes.
+
+Si un registro anterior contiene varios movimientos sin deuda, se presenta el
+total consolidado en COP. Si contiene movimientos de la misma deuda, se suman
+capital e intereses. Si un concepto contiene varias deudas distintas en el mismo
+mes, su total se conserva en consulta para no reasignar capital de forma ambigua;
+para los meses siguientes deben usarse conceptos separados por deuda.
+
+El guardado valida todas las filas antes de escribir y comprueba conjuntamente
+los abonos de deudas compartidas. Una fila inválida impide guardar todo el lote.
+Una revisión de los datos impide sobrescribir silenciosamente cambios realizados
+por otra pestaña. Ante un conflicto se debe recargar el mes.
 
 ## Privacidad
 
@@ -56,8 +80,9 @@ cualquier consulta. Las pruebas no leen ni escriben en Railway. El servicio usa
 transacciones y bloqueos de deuda en PostgreSQL para serializar abonos; SQLite
 no verifica el comportamiento de esos bloqueos concurrentes.
 
-Validación de esta entrega: 19 pruebas automáticas y cuatro vistas renderizadas
-con datos ficticios. Pendiente: inspección visual en navegador de escritorio y
+Validación de esta entrega: 28 pruebas automáticas, incluidos precarga mensual,
+reemplazo, cero, doble guardado, aislamiento, moneda, conservación del historial,
+validación conjunta de deuda y conflictos entre pestañas. Pendiente: inspección visual en navegador de escritorio y
 celular, y prueba de concurrencia en PostgreSQL. El navegador del entorno de
 preparación no estuvo disponible.
 
@@ -74,12 +99,13 @@ migración. La comprobación de migraciones del módulo `presupuesto` debe pasar
    esa variable. Rotar la credencial previamente expuesta; eliminarla del archivo
    actual no la elimina del historial de Git. No copiar secretos a este documento.
 2. Integrar la rama revisada a la rama de despliegue. La rama propuesta no se
-   fusiona ni despliega automáticamente por este trabajo.
+   fusiona con producción por este trabajo. El entorno Pruebas está conectado
+   a la rama y puede desplegar automáticamente sus nuevos commits.
 3. En el proceso de despliegue de Railway, ejecutar antes de servir la nueva
    versión: `python manage.py migrate --noinput`. El `Procfile` actual solo
    inicia Gunicorn y no ejecuta migraciones.
-4. Verificar la creación de las cuatro tablas `presupuesto_*`, iniciar sesión
-   como socio y completar concepto → presupuesto → movimiento → resumen.
+4. Verificar las migraciones del módulo, incluida `0002_ejecucionmensual`; iniciar
+   sesión como socio y completar concepto → presupuesto → tabla mensual → resumen.
 5. Confirmar que otro socio no ve el registro y que el administrador recibe 403
    al abrir su URL. Validar también los formularios desde un celular.
 

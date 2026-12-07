@@ -4,7 +4,6 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db import models
-from django.db.models import Sum
 
 ZERO = Decimal('0.00')
 
@@ -26,7 +25,7 @@ class Concepto(models.Model):
     def clean(self):
         if self.pk:
             anterior = Concepto.objects.get(pk=self.pk)
-            if anterior.tipo != self.tipo and (self.movimientos.exists() or self.presupuestos.exists()):
+            if anterior.tipo != self.tipo and (self.movimientos.exists() or self.presupuestos.exists() or self.ejecuciones.exists()):
                 raise ValidationError({'tipo': 'El concepto ya tiene registros. Crea otro concepto para cambiar de tipo.'})
 
 
@@ -58,7 +57,8 @@ class Deuda(models.Model):
 
     @property
     def capital_pagado(self):
-        return self.movimientos.aggregate(total=Sum('capital'))['total'] or ZERO
+        from .services import movimientos_efectivos
+        return sum((m.capital for m in movimientos_efectivos(self.usuario) if m.deuda_id == self.pk), ZERO)
 
     @property
     def saldo(self):
@@ -71,7 +71,8 @@ class Deuda(models.Model):
         if self.pk:
             if self.saldo_inicial is not None and self.saldo_inicial < self.capital_pagado:
                 raise ValidationError({'saldo_inicial': 'El saldo inicial no puede ser menor que el capital ya abonado.'})
-            if self.fecha_inicial and self.movimientos.filter(fecha__lt=self.fecha_inicial).exists():
+            from .services import movimientos_efectivos
+            if self.fecha_inicial and any(m.fecha < self.fecha_inicial for m in movimientos_efectivos(self.usuario) if m.deuda_id == self.pk):
                 raise ValidationError({'fecha_inicial': 'Existen pagos anteriores a esta fecha.'})
 
 
@@ -119,10 +120,69 @@ class Movimiento(models.Model):
             if self.capital is not None and self.intereses is not None:
                 if self.capital + self.intereses != self.monto:
                     errors['capital'] = 'Capital más intereses debe ser igual al valor del pago.'
-                pagado = deuda.movimientos.exclude(pk=self.pk).aggregate(total=Sum('capital'))['total'] or ZERO
+                from .services import movimientos_efectivos
+                pagado = sum((m.capital for m in movimientos_efectivos(deuda.usuario)
+                              if m.deuda_id == deuda.pk and not (isinstance(m, Movimiento) and m.pk == self.pk)), ZERO)
                 if pagado + self.capital > deuda.saldo_inicial:
                     errors['capital'] = 'El abono supera el saldo de capital pendiente.'
         elif self.capital or self.intereses:
             errors['deuda'] = 'Selecciona la deuda a la que corresponde el capital y los intereses.'
+        if errors:
+            raise ValidationError(errors)
+
+
+class EjecucionMensual(models.Model):
+    """Un valor editable por concepto/mes; conserva los registros previos."""
+    concepto = models.ForeignKey(Concepto, on_delete=models.PROTECT, related_name='ejecuciones')
+    anio = models.PositiveIntegerField(validators=[MinValueValidator(2000), MaxValueValidator(2100)])
+    mes = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(12)])
+    monto = models.DecimalField(max_digits=16, decimal_places=2, default=0, validators=[MinValueValidator(ZERO)])
+    moneda = models.CharField(max_length=3, choices=[('COP', 'COP'), ('USD', 'USD')], default='COP')
+    tasa_cambio = models.DecimalField(max_digits=12, decimal_places=6, default=1, validators=[MinValueValidator(Decimal('0.000001'))])
+    descuentos = models.DecimalField(max_digits=16, decimal_places=2, default=0, validators=[MinValueValidator(ZERO)])
+    deuda = models.ForeignKey(Deuda, on_delete=models.PROTECT, null=True, blank=True, related_name='ejecuciones')
+    capital = models.DecimalField(max_digits=16, decimal_places=2, default=0, validators=[MinValueValidator(ZERO)])
+    intereses = models.DecimalField(max_digits=16, decimal_places=2, default=0, validators=[MinValueValidator(ZERO)])
+    nota = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['concepto', 'anio', 'mes'], name='ejecucion_concepto_periodo'),
+            models.CheckConstraint(condition=models.Q(mes__gte=1, mes__lte=12), name='ejecucion_mes_valido'),
+            models.CheckConstraint(condition=models.Q(monto__gte=0), name='ejecucion_monto_no_negativo'),
+        ]
+
+    @property
+    def fecha(self):
+        from calendar import monthrange
+        from datetime import date
+        return date(self.anio, self.mes, monthrange(self.anio, self.mes)[1])
+
+    @property
+    def valor_cop(self):
+        tasa = self.tasa_cambio if self.moneda == 'USD' else Decimal('1')
+        return ((self.monto - self.descuentos) * tasa).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    def clean(self):
+        errors = {}
+        if self.moneda == 'COP':
+            self.tasa_cambio = Decimal('1')
+        if self.monto is not None and self.descuentos is not None:
+            if self.descuentos > self.monto:
+                errors['descuentos'] = 'Los descuentos no pueden superar el valor.'
+            if self.concepto_id and self.concepto.tipo != 'ingreso' and self.descuentos:
+                errors['descuentos'] = 'Los descuentos solo aplican a ingresos.'
+        if self.deuda_id:
+            if self.deuda.usuario_id != self.concepto.usuario_id:
+                errors['deuda'] = 'Selecciona una deuda propia.'
+            if self.moneda != 'COP' or self.concepto.tipo != 'gasto':
+                errors['deuda'] = 'Los pagos de deuda requieren un concepto de gasto en COP.'
+            if self.anio and self.mes and self.fecha < self.deuda.fecha_inicial:
+                errors['deuda'] = 'El mes no puede ser anterior al saldo inicial de la deuda.'
+            if self.capital is not None and self.intereses is not None and self.monto is not None:
+                if self.capital + self.intereses != self.monto:
+                    errors['capital'] = 'Capital más intereses debe ser igual al valor mensual.'
+        elif self.capital or self.intereses:
+            errors['deuda'] = 'Selecciona una deuda para registrar capital o intereses.'
         if errors:
             raise ValidationError(errors)

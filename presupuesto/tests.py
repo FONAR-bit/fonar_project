@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, Client
 from django.urls import reverse
 
-from .models import Concepto, Deuda, Movimiento, PresupuestoMensual
+from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual
 from .services import resumen
 
 
@@ -36,7 +36,7 @@ class PresupuestoTests(TestCase):
         response = self.client.get(reverse('presupuesto:inicio'))
         self.assertContains(response, 'Mi presupuesto')
         self.assertEqual(Movimiento.objects.count(), 0)
-        for model in [Concepto, Deuda, Movimiento, PresupuestoMensual]:
+        for model in [Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual]:
             self.assertNotIn(model, admin.site._registry)
 
     def test_anonymous_redirected(self):
@@ -222,13 +222,169 @@ class PresupuestoTests(TestCase):
         client.force_login(self.uno)
         self.assertEqual(client.post(url).status_code, 403)
 
-    def test_no_cache_and_pagination_and_forms_render(self):
+    def test_no_cache_and_monthly_table_and_forms_render(self):
         Movimiento.objects.bulk_create([Movimiento(concepto=self.gasto, fecha=date(2026, 6, 1), monto=1) for _ in range(21)])
         response = self.client.get(reverse('presupuesto:inicio'), {'anio': 2026, 'mes': 6})
         self.assertIn('no-store', response['Cache-Control'])
-        self.assertEqual(len(response.context['pagina']), 20)
-        self.assertContains(response, 'Siguiente')
+        self.assertEqual(len(response.context['tabla_mes']), 3)
+        self.assertEqual(response.context['salidas'], 21)
+        self.assertContains(response, 'Guardar mes')
+        self.assertNotContains(response, 'Registrar movimiento')
         response = self.client.get(reverse('presupuesto:inicio'), {'anio': 'invalid', 'mes': 13})
         self.assertEqual(response.status_code, 200)
         for route in ['concepto_nuevo', 'planificar', 'deuda_nueva', 'movimiento_nuevo']:
             self.assertContains(self.client.get(reverse('presupuesto:'+route)), 'Guardar')
+
+    def month_payload(self, anio=2026, mes=6):
+        url = reverse('presupuesto:inicio') + f'?anio={anio}&mes={mes}'
+        response = self.client.get(url)
+        data = {'revision': response.context['revision']}
+        for row in response.context['tabla_mes']:
+            if row['bloqueada']:
+                continue
+            for field in row['form']:
+                value = field.value()
+                data[field.html_name] = '' if value is None else str(value)
+        return url, data
+
+    def test_monthly_active_concepts_owner_and_previous_values(self):
+        self.ahorro.activo = False
+        self.ahorro.save()
+        Movimiento.objects.create(concepto=self.gasto, fecha=date(2026, 6, 1), monto=30)
+        Movimiento.objects.create(concepto=self.gasto, fecha=date(2026, 6, 2), monto=40)
+        PresupuestoMensual.objects.create(concepto=self.gasto, anio=2026, mes=6, monto=100)
+        url, data = self.month_payload()
+        self.assertEqual(Decimal(data[f'c{self.gasto.pk}-monto']), 70)
+        self.assertNotIn(f'c{self.ahorro.pk}-monto', data)
+        self.assertNotIn(f'c{self.ajeno.pk}-monto', data)
+        data[f'c{self.gasto.pk}-monto'] = '80'
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(Movimiento.objects.count(), 2)  # Historial conservado.
+        self.assertEqual(EjecucionMensual.objects.count(), 1)
+        self.assertEqual(resumen(self.uno, 2026, 6)['salidas'], 80)
+        self.assertEqual(resumen(self.uno, 2026, 6)['diferencia_salidas'], 20)
+        url, data = self.month_payload()
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(EjecucionMensual.objects.count(), 1)
+        self.assertEqual(resumen(self.uno, 2026, 6)['salidas'], 80)
+
+    def test_monthly_replaces_and_clears_without_duplicating(self):
+        url, data = self.month_payload()
+        data[f'c{self.gasto.pk}-monto'] = '150'
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        url, data = self.month_payload()
+        data[f'c{self.gasto.pk}-monto'] = '250'
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(EjecucionMensual.objects.get().monto, 250)
+        self.assertEqual(resumen(self.uno, 2026, 6)['salidas'], 250)
+        self.assertEqual(resumen(self.uno, 2026, 7)['salidas'], 0)
+        self.assertEqual(resumen(self.uno, 2025, 6)['salidas'], 0)
+        url, data = self.month_payload()
+        data[f'c{self.gasto.pk}-monto'] = ''
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(EjecucionMensual.objects.get().monto, 0)
+
+    def test_monthly_usd_and_atomic_validation(self):
+        url, data = self.month_payload()
+        prefix = f'c{self.ingreso.pk}-'
+        data.update({prefix+'monto':'100', prefix+'moneda':'USD', prefix+'tasa_cambio':'4000.123456', prefix+'descuentos':'2.5'})
+        data[f'c{self.gasto.pk}-monto'] = '-10'
+        self.assertEqual(self.client.post(url, data).status_code, 200)
+        self.assertEqual(EjecucionMensual.objects.count(), 0)
+        data[f'c{self.gasto.pk}-monto'] = '10'
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(resumen(self.uno, 2026, 6)['totales']['ingreso'], Decimal('390012.04'))
+        self.assertEqual(resumen(self.uno, 2026, 0)['salidas'], 10)
+
+    def test_monthly_debt_payments_replace_legacy_and_keep_balances(self):
+        Movimiento.objects.create(concepto=self.gasto, fecha=date(2026, 6, 1), monto=110, deuda=self.deuda, capital=100, intereses=10)
+        url, data = self.month_payload()
+        prefix = f'c{self.gasto.pk}-'
+        data.update({prefix+'monto':'210', prefix+'capital':'200'})
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(Deuda.objects.get(pk=self.deuda.pk).saldo, 800)
+        self.assertEqual(resumen(self.uno, 2026, 6)['salidas'], 210)
+        self.assertEqual(Movimiento.objects.count(), 1)
+        url, data = self.month_payload()
+        data.update({prefix+'monto':'1010', prefix+'capital':'1000'})
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(Deuda.objects.get(pk=self.deuda.pk).saldo, 0)
+        url, data = self.month_payload(mes=7)
+        data.update({prefix+'monto':'11', prefix+'capital':'1', prefix+'intereses':'10', prefix+'deuda':str(self.deuda.pk)})
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['error_tabla'])
+        self.assertEqual(EjecucionMensual.objects.count(), 1)
+
+    def test_monthly_batch_catches_shared_debt_overpayment(self):
+        otro = Concepto.objects.create(usuario=self.uno, nombre='Otro crédito', tipo='gasto')
+        url, data = self.month_payload()
+        for c in [self.gasto, otro]:
+            prefix = f'c{c.pk}-'
+            data.update({prefix+'monto':'610', prefix+'deuda':str(self.deuda.pk), prefix+'capital':'600', prefix+'intereses':'10'})
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['error_tabla'])
+        self.assertEqual(EjecucionMensual.objects.count(), 0)
+
+    def test_monthly_forged_ids_missing_rows_stale_data_and_permissions(self):
+        url, data = self.month_payload()
+        data[f'c{self.gasto.pk}-deuda'] = str(self.deuda_ajena.pk)
+        self.assertEqual(self.client.post(url, data).status_code, 200)
+        self.assertEqual(EjecucionMensual.objects.count(), 0)
+        url, data = self.month_payload()
+        del data[f'c{self.gasto.pk}-presente']
+        self.assertEqual(self.client.post(url, data).status_code, 200)
+        self.assertEqual(EjecucionMensual.objects.count(), 0)
+        url, data = self.month_payload()
+        Movimiento.objects.create(concepto=self.gasto, fecha=date(2026, 6, 1), monto=50)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.assertEqual(resumen(self.uno, 2026, 6)['salidas'], 50)
+        self.client.force_login(self.dos)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        tercero = get_user_model().objects.create_user(username='tercero_mensual', tipo_usuario='tercero')
+        for user in [self.admin, tercero]:
+            self.client.force_login(user)
+            self.assertEqual(self.client.post(url, data).status_code, 403)
+
+    def test_monthly_zero_plan_annual_readonly_and_inactive_history(self):
+        url, data = self.month_payload()
+        data[f'c{self.gasto.pk}-monto'] = '25'
+        self.client.post(url, data)
+        self.gasto.activo = False
+        self.gasto.save()
+        response = self.client.get(url)
+        self.assertEqual(response.context['salidas'], 25)
+        self.assertNotContains(response, f'name="c{self.gasto.pk}-monto"')
+        annual = reverse('presupuesto:inicio')+'?anio=2026&mes=0'
+        self.assertNotContains(self.client.get(annual), 'Guardar mes')
+        self.assertEqual(self.client.post(annual, {}).status_code, 400)
+        for query in ['?anio=bad&mes=6', '?anio=2026&mes=13']:
+            self.assertEqual(self.client.post(reverse('presupuesto:inicio')+query, {}).status_code, 400)
+
+    def test_monthly_zero_overrides_legacy_and_empty_month_creates_nothing(self):
+        url, data = self.month_payload()
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(EjecucionMensual.objects.count(), 0)
+        Movimiento.objects.create(concepto=self.gasto, fecha=date(2026, 6, 1), monto=50)
+        url, data = self.month_payload()
+        data[f'c{self.gasto.pk}-monto'] = ''
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(resumen(self.uno, 2026, 6)['salidas'], 0)
+        self.assertEqual(Movimiento.objects.count(), 1)
+        self.assertEqual(EjecucionMensual.objects.count(), 1)
+
+    def test_monthly_legacy_multiple_debts_preserved_and_balances_at_month_end(self):
+        otra_deuda = Deuda.objects.create(usuario=self.uno, nombre='Otro banco', fecha_inicial=date(2026, 1, 1), saldo_inicial=2000)
+        for d in [self.deuda, otra_deuda]:
+            Movimiento.objects.create(concepto=self.gasto, fecha=date(2026, 6, 1), monto=110, deuda=d, capital=100, intereses=10)
+        Movimiento.objects.create(concepto=self.gasto, fecha=date(2026, 7, 1), monto=110, deuda=self.deuda, capital=100, intereses=10)
+        url, data = self.month_payload()
+        self.assertNotIn(f'c{self.gasto.pk}-monto', data)
+        response = self.client.get(url)
+        row = next(f for f in response.context['tabla_mes'] if f['concepto'].pk == self.gasto.pk)
+        self.assertCountEqual([saldo for _, saldo in row['saldos']], [900, 1900])
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(EjecucionMensual.objects.count(), 0)
+        self.assertEqual(resumen(self.uno, 2026, 6)['salidas'], 220)
+        self.assertEqual(Deuda.objects.get(pk=self.deuda.pk).saldo, 800)

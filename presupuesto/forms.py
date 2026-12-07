@@ -2,7 +2,7 @@ from django import forms
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Concepto, Deuda, Movimiento
+from .models import Concepto, Deuda, Movimiento, EjecucionMensual
 
 MESES = [(1, 'Enero'), (2, 'Febrero'), (3, 'Marzo'), (4, 'Abril'), (5, 'Mayo'), (6, 'Junio'), (7, 'Julio'), (8, 'Agosto'), (9, 'Septiembre'), (10, 'Octubre'), (11, 'Noviembre'), (12, 'Diciembre')]
 
@@ -67,4 +67,33 @@ class MovimientoForm(StyledForm):
         data = super().clean()
         if data.get('moneda') == 'COP':
             data['tasa_cambio'] = 1
+        return data
+
+
+class EjecucionForm(StyledForm):
+    presente = forms.CharField(widget=forms.HiddenInput, initial='1')
+
+    class Meta:
+        model = EjecucionMensual
+        fields = ['monto', 'moneda', 'tasa_cambio', 'descuentos', 'deuda', 'capital', 'intereses', 'nota']
+        labels = {'monto': 'Valor del mes', 'tasa_cambio': 'COP por USD', 'capital': 'Abono a capital',
+                  'intereses': 'Intereses', 'descuentos': 'Descuentos', 'deuda': 'Deuda asociada'}
+
+    def __init__(self, *args, usuario, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['deuda'].queryset = Deuda.objects.filter(usuario=usuario)
+        for name in ['monto', 'capital', 'intereses', 'descuentos', 'tasa_cambio']:
+            self.fields[name].required = False
+        for name, field in self.fields.items():
+            field.widget.attrs['aria-label'] = f'{self.instance.concepto.nombre}: {field.label or name}'
+
+    def clean(self):
+        data = super().clean()
+        for name in ['monto', 'capital', 'intereses', 'descuentos']:
+            if name not in self.errors and data.get(name) is None:
+                data[name] = 0
+        if data.get('moneda') == 'COP':
+            data['tasa_cambio'] = 1
+        elif data.get('moneda') == 'USD' and not data.get('tasa_cambio') and 'tasa_cambio' not in self.errors:
+            self.add_error('tasa_cambio', 'Indica la tasa de cambio del mes para USD.')
         return data
