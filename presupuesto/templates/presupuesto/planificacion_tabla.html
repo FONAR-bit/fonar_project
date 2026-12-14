@@ -28,7 +28,17 @@
     </tbody></table></div>
     {% if filas_plan %}
     {% if mes < 12 %}<div class="border rounded p-3 bg-light my-3"><div class="form-check"><input class="form-check-input" type="checkbox" name="replicar" id="replicar" {% if replicar %}checked{% endif %}><label class="form-check-label" for="replicar"><strong>¿Ajustar también los meses siguientes?</strong></label></div><p class="small text-secondary mt-1 mb-0">Copia el valor, moneda y TRM de las filas marcadas en «Copiar» desde {{ periodo_nombre }} hasta diciembre de {{ anio }}, reemplazando sus presupuestos. Al editar una fila se marca automáticamente; puedes desmarcarla. Los datos reales y meses anteriores se conservan.</p></div>{% endif %}
-    <button class="btn btn-primary" type="submit">Guardar presupuesto del mes</button>
+    <button class="btn btn-primary" type="submit" name="accion" value="guardar">Guardar presupuesto del mes</button>
+    <details class="border rounded p-3 my-3" {% if copiando_destino %}open{% endif %}>
+      <summary class="btn btn-outline-primary">Copiar presupuesto a…</summary>
+      <p class="small text-secondary mt-3">Marca las filas en «Copiar» o usa la casilla superior para seleccionarlas todas. Elige cualquier mes anterior o posterior, incluso de otro año. Se copiarán los importes, moneda y TRM que ves en la tabla; esta acción no guarda cambios en el mes de origen. Los datos reales y los demás conceptos del destino se conservan.</p>
+      <div class="d-flex flex-wrap gap-3 align-items-start">
+        <div><label for="{{ copia_form.anio_destino.id_for_label }}" class="form-label">{{ copia_form.anio_destino.label }}</label>{{ copia_form.anio_destino }}{{ copia_form.anio_destino.errors }}</div>
+        <div><label for="{{ copia_form.mes_destino.id_for_label }}" class="form-label">{{ copia_form.mes_destino.label }}</label>{{ copia_form.mes_destino }}{{ copia_form.mes_destino.errors }}</div>
+      </div>
+      <div class="form-check mt-3">{{ copia_form.confirmar_copia }}<label class="form-check-label" for="{{ copia_form.confirmar_copia.id_for_label }}">{{ copia_form.confirmar_copia.label }}</label>{{ copia_form.confirmar_copia.errors }}</div>
+      <button type="submit" class="btn btn-outline-primary mt-3" name="accion" value="copiar_destino">Copiar presupuesto al destino</button>
+    </details>
     {% endif %}
     <p class="small text-secondary mt-3">Sin marcar la opción de meses siguientes, guardas únicamente los cambios del mes seleccionado. Un campo vacío sin presupuesto queda sin crear; para quitar un importe existente utiliza Eliminar. Cero es un presupuesto válido. Las filas con datos reales se pueden corregir, pero no eliminar.</p>
   </form>
@@ -65,6 +75,16 @@
   const todos = document.getElementById('seleccionar-todos');
   if(todos) todos.addEventListener('change',()=>form.querySelectorAll('[name$="-seleccionar"]').forEach(input=>input.checked=todos.checked));
   form.addEventListener('submit', event => {
+    if(event.submitter?.value === 'copiar_destino') {
+      const selected = form.querySelectorAll('[name$="-seleccionar"]:checked').length;
+      const year = document.getElementById('id_anio_destino').value;
+      const month = document.getElementById('id_mes_destino');
+      if(!selected || !year || !month.value || !document.getElementById('id_confirmar_copia').checked) {
+        event.preventDefault(); window.alert('Selecciona las filas a copiar, el año, el mes de destino y confirma el reemplazo.'); return;
+      }
+      if(!window.confirm(`¿Copiar ${selected} conceptos a ${month.options[month.selectedIndex].text} de ${year}? Se reemplazarán sus presupuestos; el origen y los datos reales se conservan.`)) event.preventDefault();
+      return;
+    }
     if(document.getElementById('replicar')?.checked && !window.confirm('¿Ajustar los valores de los conceptos seleccionados para los meses siguientes hasta diciembre de {{ anio }}? Se reemplazarán sus presupuestos, sin modificar meses anteriores ni datos reales.')) event.preventDefault();
   });
 })();

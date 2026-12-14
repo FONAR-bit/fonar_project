@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, EjecucionForm, DetalleForm, FilaPlanForm, TipoForm, MESES
+from .forms import ConceptoForm, DeudaForm, MovimientoForm, PresupuestoForm, EjecucionForm, DetalleForm, FilaPlanForm, CopiarPlanForm, TipoForm, MESES
 from .models import Concepto, Deuda, Movimiento, PresupuestoMensual, EjecucionMensual, DetalleConcepto, TipoConcepto, ZERO
 from .services import resumen, movimientos_efectivos, analisis_deuda, conceptos_del_anio, tiene_reales
 
@@ -311,7 +311,11 @@ def planificacion_tabla(request):
     planes = list(PresupuestoMensual.objects.filter(concepto__usuario=request.user, anio=context['anio']))
     mapa = {(p.concepto_id, p.mes): p for p in planes}
     context['revision'] = revision_tabla(request.user)
-    context['replicar'] = request.POST.get('replicar') == 'on'
+    copia_destino = request.method == 'POST' and request.POST.get('accion') == 'copiar_destino'
+    context['copiando_destino'] = copia_destino
+    context['copia_form'] = CopiarPlanForm(request.POST if copia_destino else None,
+        initial={'anio_destino': context['anio']})
+    context['replicar'] = request.POST.get('replicar') == 'on' and not copia_destino
     filas = []
     for c in conceptos:
         plan = mapa.get((c.pk, context['mes']))
@@ -335,13 +339,34 @@ def planificacion_tabla(request):
             status = 409
         elif all(validas):
             seleccionadas = [f for f in filas if f['form'].cleaned_data['seleccionar']]
+            if copia_destino:
+                destino_valido = context['copia_form'].is_valid()
+                if destino_valido:
+                    destino = context['copia_form'].cleaned_data
+                    if (destino['anio_destino'], destino['mes_destino']) == (context['anio'], context['mes']):
+                        context['copia_form'].add_error('mes_destino', 'El destino debe ser diferente del mes de origen.')
+                if not seleccionadas:
+                    context['error_tabla'] = 'Marca las filas de la columna Copiar; usa la casilla superior para seleccionarlas todas.'
+                if context['copia_form'].errors:
+                    context['error_tabla'] = 'Revisa el período de destino y confirma la copia. No se guardó ninguna fila.'
+
             if context['replicar'] and not seleccionadas:
                 context['error_tabla'] = 'Selecciona los conceptos que deseas copiar a los meses siguientes.'
             for fila in filas:
                 data = fila['form'].cleaned_data
-                if data['monto'] is None and (fila['plan'] or (context['replicar'] and data['seleccionar'])):
+                if data['monto'] is None and ((not copia_destino and fila['plan']) or ((context['replicar'] or copia_destino) and data['seleccionar'])):
                     fila['form'].add_error('monto', 'Indica un importe, incluido 0. Para quitar un presupuesto sin reales utiliza Eliminar.')
             if not context.get('error_tabla') and not any(f['form'].errors for f in filas):
+                if copia_destino:
+                    destino = context['copia_form'].cleaned_data
+                    for fila in seleccionadas:
+                        data = fila['form'].cleaned_data
+                        PresupuestoMensual.objects.update_or_create(concepto=fila['concepto'],
+                            anio=destino['anio_destino'], mes=destino['mes_destino'],
+                            defaults={name: data[name] for name in ['monto', 'moneda', 'tasa_cambio']})
+                    nombre_mes = dict(MESES)[destino['mes_destino']]
+                    messages.success(request, f"Presupuesto copiado a {nombre_mes} {destino['anio_destino']}: {len(seleccionadas)} conceptos. El mes de origen y los datos reales se conservan.")
+                    return redirect(f"{reverse('presupuesto:planes')}?anio={destino['anio_destino']}&mes={destino['mes_destino']}")
                 guardados = 0
                 for fila in filas:
                     data, plan = fila['form'].cleaned_data, fila['plan']

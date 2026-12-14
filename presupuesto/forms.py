@@ -113,6 +113,25 @@ class PresupuestoForm(forms.Form):
         return data
 
 
+class CopiarPlanForm(forms.Form):
+    anio_destino = forms.IntegerField(required=False, min_value=2000, max_value=2100,
+        label='Año de destino', widget=forms.NumberInput(attrs={'class': 'form-control'}))
+    mes_destino = forms.TypedChoiceField(required=False, choices=[('', 'Selecciona un mes')] + MESES,
+        coerce=int, label='Mes de destino', widget=forms.Select(attrs={'class': 'form-select'}))
+    confirmar_copia = forms.BooleanField(required=False,
+        label='Confirmo reemplazar los presupuestos de las filas seleccionadas en el mes de destino.',
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}))
+
+    def clean(self):
+        data = super().clean()
+        for name in ('anio_destino', 'mes_destino'):
+            if not data.get(name) and name not in self.errors:
+                self.add_error(name, 'Selecciona el período de destino.')
+        if not data.get('confirmar_copia'):
+            self.add_error('confirmar_copia', 'Confirma el reemplazo de los presupuestos del destino.')
+        return data
+
+
 class FilaPlanForm(forms.Form):
     presente = forms.CharField(widget=forms.HiddenInput, initial='1')
     seleccionar = forms.BooleanField(required=False, label='Copiar a meses siguientes')

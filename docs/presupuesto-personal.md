@@ -202,3 +202,7 @@ como si fueran equivalentes. Sin meses presupuestados muestra Sin presupuesto.
 
 ### Tipos propios
 Cada socio administra sus tipos en **Tipos**, con nombre y dirección de dinero (ingreso/salida), y los asigna desde Conceptos. Las migraciones 0007 y 0008 conservan los tipos existentes como opciones privadas de cada propietario. Los cálculos, colores, descuentos y deuda usan la dirección del tipo; no su nombre. Se puede renombrar un tipo usado; con datos reales se bloquea cambiar su dirección para preservar el historial. Los tipos con conceptos asociados no se eliminan. Los cambios de configuración invalidan tablas abiertas para evitar guardar con una clasificación desactualizada.
+
+
+### Copiar presupuesto a un período elegido
+En Planificación mensual, marca las filas en «Copiar» (la casilla del encabezado selecciona todas) y abre «Copiar presupuesto a…». Elige año y mes de destino, anterior o posterior, confirma el reemplazo y pulsa el botón de copia. Se copian los importes visibles con su moneda y TRM; no se guardan cambios en el mes de origen. Solo se reemplazan presupuestos de las filas seleccionadas, conservando otros conceptos y los datos reales del destino. Se permite copiar cero y conceptos inactivos con historial. Se rechazan campos vacíos seleccionados, el mismo mes de origen, períodos fuera de 2000–2100 y tablas desactualizadas. La copia es atómica y se restringe al propietario.

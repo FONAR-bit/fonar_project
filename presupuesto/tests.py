@@ -935,3 +935,71 @@ class PresupuestoTests(TestCase):
         self.assertEqual(filtered['ingresos_estimados'],0)
         self.assertEqual(filtered['salidas_estimadas'],13000000)
         self.assertEqual(filtered['diferencia_real'],-14000000)
+
+    def test_copy_budget_to_selected_past_future_and_different_year(self):
+        source = PresupuestoMensual.objects.create(concepto=self.ingreso,anio=2027,mes=6,monto=4000,moneda='USD',tasa_cambio=3700)
+        for year, month in [(2027,2),(2027,10),(2026,12),(2028,1)]:
+            PresupuestoMensual.objects.update_or_create(concepto=self.gasto,anio=year,mes=month,defaults={'monto':99})
+            url,data = self.plan_payload(2027,6)
+            data.update({'accion':'copiar_destino','anio_destino':year,'mes_destino':month,'confirmar_copia':'on',
+                         f'p{self.ingreso.pk}-seleccionar':'on',f'p{self.ingreso.pk}-monto':'4500',
+                         f'p{self.gasto.pk}-monto':'12345','replicar':'on'})
+            response=self.client.post(url,data)
+            self.assertRedirects(response,reverse('presupuesto:planes')+f'?anio={year}&mes={month}',fetch_redirect_response=False)
+            target=PresupuestoMensual.objects.get(concepto=self.ingreso,anio=year,mes=month)
+            self.assertEqual((target.monto,target.moneda,target.tasa_cambio),(4500,'USD',3700))
+            self.assertEqual(PresupuestoMensual.objects.get(concepto=self.gasto,anio=year,mes=month).monto,99)
+            self.assertFalse(PresupuestoMensual.objects.filter(concepto=self.gasto,anio=2027,mes=6).exists())
+        source.refresh_from_db()
+        self.assertEqual(source.monto,4000)
+        self.assertEqual(PresupuestoMensual.objects.filter(concepto=self.ingreso,anio=2027).count(),3)
+
+    def test_copy_budget_replaces_plan_preserves_actuals_and_inactive_history(self):
+        self.gasto.activo=False
+        self.gasto.save()
+        PresupuestoMensual.objects.create(concepto=self.gasto,anio=2027,mes=6,monto=250)
+        PresupuestoMensual.objects.create(concepto=self.gasto,anio=2026,mes=2,monto=100)
+        actual=EjecucionMensual.objects.create(concepto=self.gasto,anio=2026,mes=2,monto=80,saldo_deuda=1000)
+        legacy=Movimiento.objects.create(concepto=self.gasto,fecha=date(2026,2,3),monto=40)
+        url,data=self.plan_payload(2027,6)
+        data.update({'accion':'copiar_destino','anio_destino':2026,'mes_destino':2,'confirmar_copia':'on',
+                     f'p{self.gasto.pk}-seleccionar':'on',f'p{self.gasto.pk}-monto':'0'})
+        self.assertEqual(self.client.post(url,data).status_code,302)
+        self.assertEqual(PresupuestoMensual.objects.get(concepto=self.gasto,anio=2026,mes=2).monto,0)
+        self.assertEqual(PresupuestoMensual.objects.get(concepto=self.gasto,anio=2027).monto,250)
+        actual.refresh_from_db();legacy.refresh_from_db()
+        self.assertEqual((actual.monto,actual.saldo_deuda,legacy.monto),(80,1000,40))
+        target=self.client.get(reverse('presupuesto:planes'),{'anio':2026,'mes':2})
+        self.assertContains(target,self.gasto.nombre)
+
+    def test_copy_budget_invalid_destination_or_confirmation_is_atomic(self):
+        for year,month,confirm,select in [(2027,6,True,True),(1999,1,True,True),
+                (2101,1,True,True),(2027,13,True,True),('',1,True,True),
+                (2027,'',True,True),(2027,2,False,True),(2027,2,True,False)]:
+            url,data=self.plan_payload(2027,6)
+            data.update({'accion':'copiar_destino','anio_destino':year,'mes_destino':month,
+                         f'p{self.ingreso.pk}-monto':'100'})
+            if confirm:data['confirmar_copia']='on'
+            if select:data[f'p{self.ingreso.pk}-seleccionar']='on'
+            response=self.client.post(url,data)
+            self.assertEqual(response.status_code,200)
+            self.assertFalse(PresupuestoMensual.objects.exists())
+        url,data=self.plan_payload(2027,6)
+        data.update({'accion':'copiar_destino','anio_destino':2027,'mes_destino':2,'confirmar_copia':'on',
+                     f'p{self.ingreso.pk}-seleccionar':'on'})
+        self.assertEqual(self.client.post(url,data).status_code,200)
+        self.assertFalse(PresupuestoMensual.objects.exists())
+
+    def test_copy_budget_rejects_stale_state_and_foreign_rows(self):
+        url,data=self.plan_payload(2027,6)
+        data.update({'accion':'copiar_destino','anio_destino':2027,'mes_destino':2,'confirmar_copia':'on',
+                     f'p{self.ingreso.pk}-seleccionar':'on',f'p{self.ingreso.pk}-monto':'100'})
+        PresupuestoMensual.objects.create(concepto=self.gasto,anio=2027,mes=2,monto=55)
+        self.assertEqual(self.client.post(url,data).status_code,409)
+        self.assertFalse(PresupuestoMensual.objects.filter(concepto=self.ingreso).exists())
+        url,data=self.plan_payload(2027,6)
+        data.update({'accion':'copiar_destino','anio_destino':2027,'mes_destino':2,'confirmar_copia':'on',
+                     f'p{self.ajeno.pk}-seleccionar':'on',f'p{self.ajeno.pk}-monto':'100',
+                     f'p{self.ajeno.pk}-moneda':'COP',f'p{self.ajeno.pk}-tasa_cambio':'1'})
+        self.assertEqual(self.client.post(url,data).status_code,200)
+        self.assertFalse(PresupuestoMensual.objects.filter(concepto=self.ajeno).exists())
