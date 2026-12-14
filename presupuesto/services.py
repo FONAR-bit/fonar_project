@@ -34,7 +34,7 @@ def movimientos_efectivos(usuario, anio=None, mes=None):
 
 def resumen(usuario, anio, mes, concepto_id=None):
     conceptos_qs = conceptos_del_anio(usuario, anio)
-    previstos = PresupuestoMensual.objects.filter(concepto__usuario=usuario, anio=anio)
+    previstos = PresupuestoMensual.objects.filter(concepto__usuario=usuario, anio=anio).select_related('concepto__tipo_personal')
     movimientos = movimientos_efectivos(usuario, anio, mes)
     if concepto_id:
         conceptos_qs = conceptos_qs.filter(pk=concepto_id)
@@ -46,14 +46,21 @@ def resumen(usuario, anio, mes, concepto_id=None):
     plan = {}
     detalle_plan = {}
     real = {}
+    monthly = {i: {'mes': i, 'ingresos': Decimal('0'), 'salidas': Decimal('0'),
+                   'ingresos_estimados': Decimal('0'), 'salidas_estimadas': Decimal('0')}
+               for i in range(1, 13)}
     for p in previstos:
         plan[p.concepto_id] = plan.get(p.concepto_id, Decimal('0')) + p.valor_cop
         detalle_plan[p.concepto_id] = p if mes else None
-    monthly = {i: {'mes': i, 'ingresos': Decimal('0'), 'salidas': Decimal('0')} for i in range(1, 13)}
+        key = 'ingresos_estimados' if p.concepto.tipo_calculo == 'ingreso' else 'salidas_estimadas'
+        monthly[p.mes][key] += p.valor_cop
     for m in movimientos:
         real[m.concepto_id] = real.get(m.concepto_id, Decimal('0')) + m.valor_cop
         key = 'ingresos' if m.concepto.tipo_calculo == 'ingreso' else 'salidas'
         monthly[m.fecha.month][key] += m.valor_cop
+    for values in monthly.values():
+        values['diferencia_real'] = values['ingresos'] - values['salidas']
+        values['diferencia_estimada'] = values['ingresos_estimados'] - values['salidas_estimadas']
     rows = []
     totals = {tipo: Decimal('0') for tipo, _ in Concepto.TIPOS}
     previsto_ingreso = previsto_salida = Decimal('0')

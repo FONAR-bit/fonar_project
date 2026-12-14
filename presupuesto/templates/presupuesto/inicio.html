@@ -46,7 +46,24 @@
     <p class="small text-secondary mt-2">Detalle ejecutado: gastos ${{ totales.gasto|floatformat:"2g" }} · ahorro ${{ totales.ahorro|floatformat:"2g" }} · impuestos ${{ totales.impuesto|floatformat:"2g" }}.</p>
     {% endif %}
   </section>
-  {% if mes == 0 %}<section class="budget-section"><h2 class="h4">Evolución del año</h2><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Mes</th><th class="text-end">Ingresos netos COP</th><th class="text-end">Salidas COP</th></tr></thead><tbody>{% for fila in mensual %}<tr><td>{% for numero,nombre in meses %}{% if numero == fila.mes %}{{ nombre }}{% endif %}{% endfor %}</td><td class="text-end">${{ fila.ingresos|floatformat:"2g" }}</td><td class="text-end">${{ fila.salidas|floatformat:"2g" }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+  {% if mes == 0 %}
+  <section class="budget-section" aria-labelledby="evolucion-title">
+    <h2 id="evolucion-title" class="h4">Evolución del año</h2>
+    <p class="small text-secondary">Diferencia = ingresos menos salidas. Las salidas incluyen todos tus tipos de salida. Valores en COP.</p>
+    <div class="table-responsive"><table class="table table-sm table-striped align-middle">
+      <thead><tr><th scope="col">Mes</th><th scope="col" class="text-end">Ingresos netos reales COP</th><th scope="col" class="text-end">Salidas reales COP</th><th scope="col" class="text-end">Diferencia real COP</th><th scope="col" class="text-end border-start">Ingresos estimados COP</th><th scope="col" class="text-end">Salidas estimadas COP</th><th scope="col" class="text-end">Diferencia estimada COP</th></tr></thead>
+      <tbody>{% for fila in mensual %}<tr>
+        <th scope="row" class="fw-normal">{% for numero,nombre in meses %}{% if numero == fila.mes %}{{ nombre }}{% endif %}{% endfor %}</th>
+        <td class="text-end text-nowrap">${{ fila.ingresos|floatformat:"2g" }}</td>
+        <td class="text-end text-nowrap">${{ fila.salidas|floatformat:"2g" }}</td>
+        <td class="text-end text-nowrap fw-semibold {% if fila.diferencia_real < 0 %}text-danger{% elif fila.diferencia_real > 0 %}text-success{% else %}text-secondary{% endif %}">${{ fila.diferencia_real|floatformat:"2g" }}</td>
+        <td class="text-end text-nowrap border-start">${{ fila.ingresos_estimados|floatformat:"2g" }}</td>
+        <td class="text-end text-nowrap">${{ fila.salidas_estimadas|floatformat:"2g" }}</td>
+        <td class="text-end text-nowrap fw-semibold {% if fila.diferencia_estimada < 0 %}text-danger{% elif fila.diferencia_estimada > 0 %}text-success{% else %}text-secondary{% endif %}">${{ fila.diferencia_estimada|floatformat:"2g" }}</td>
+      </tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+  {% endif %}
 
   {% include 'presupuesto/analisis_deuda.html' %}
 </div>

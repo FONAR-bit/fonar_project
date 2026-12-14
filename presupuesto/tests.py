@@ -896,3 +896,42 @@ class PresupuestoTests(TestCase):
         self.assertEqual(resumen(self.uno,2027,2)['disponible_presupuestado'], -20000000)
         self.assertEqual(resumen(self.uno,2027,3)['disponible_presupuestado'], 0)
         self.assertEqual(resumen(self.uno,2027,0)['disponible_presupuestado'], -18709000)
+
+    def test_annual_evolution_compares_actual_and_planned_by_month(self):
+        custom = TipoConcepto.objects.create(usuario=self.uno, nombre='Honorarios', naturaleza='ingreso')
+        self.ingreso.tipo_personal = custom
+        self.ingreso.save()
+        self.ahorro.activo = False
+        self.ahorro.save()
+        for concept, month, amount, currency, rate in [
+            (self.ingreso,1,4000,'USD',3725), (self.gasto,1,13000000,'COP',1),
+            (self.ahorro,1,609000,'COP',1), (self.gasto,2,100,'USD',4000),
+            (self.ajeno,1,99999999,'COP',1)]:
+            PresupuestoMensual.objects.create(concepto=concept,anio=2027,mes=month,monto=amount,moneda=currency,tasa_cambio=rate)
+        PresupuestoMensual.objects.create(concepto=self.gasto,anio=2028,mes=1,monto=99999999)
+        EjecucionMensual.objects.create(concepto=self.ingreso,anio=2027,mes=1,monto=4000,moneda='USD',tasa_cambio=3700,descuentos=100)
+        EjecucionMensual.objects.create(concepto=self.gasto,anio=2027,mes=1,monto=14000000)
+        EjecucionMensual.objects.create(concepto=self.ahorro,anio=2027,mes=1,monto=500000)
+        # The monthly total replaces this legacy record rather than adding twice.
+        Movimiento.objects.create(concepto=self.gasto,fecha=date(2027,1,5),monto=777)
+        response = self.client.get(reverse('presupuesto:inicio'),{'anio':2027,'mes':0})
+        rows = response.context['mensual']
+        self.assertEqual(len(rows),12)
+        jan, feb, march = rows[:3]
+        self.assertEqual(jan['ingresos'],14430000)
+        self.assertEqual(jan['salidas'],14500000)
+        self.assertEqual(jan['diferencia_real'],-70000)
+        self.assertEqual(jan['ingresos_estimados'],14900000)
+        self.assertEqual(jan['salidas_estimadas'],13609000)
+        self.assertEqual(jan['diferencia_estimada'],1291000)
+        self.assertEqual(feb['diferencia_estimada'],-400000)
+        self.assertEqual(march['diferencia_real'],0)
+        self.assertEqual(march['diferencia_estimada'],0)
+        self.assertEqual(sum(r['diferencia_estimada'] for r in rows),response.context['disponible_presupuestado'])
+        self.assertEqual(sum(r['diferencia_real'] for r in rows),response.context['disponible'])
+        self.assertContains(response,'Diferencia real COP')
+        self.assertContains(response,'Diferencia estimada COP')
+        filtered = resumen(self.uno,2027,0,self.gasto.pk)['mensual'][0]
+        self.assertEqual(filtered['ingresos_estimados'],0)
+        self.assertEqual(filtered['salidas_estimadas'],13000000)
+        self.assertEqual(filtered['diferencia_real'],-14000000)
