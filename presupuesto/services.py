@@ -75,7 +75,8 @@ def resumen(usuario, anio, mes, concepto_id=None):
     ultimo = declarados.order_by('-anio', '-mes').first()
     deuda_total = sum((m.saldo_deuda for m in declarados.filter(anio=ultimo.anio, mes=ultimo.mes)), Decimal('0')) if ultimo else Decimal('0')
     return {'filas': rows, 'movimientos': movimientos, 'totales': totals, 'salidas': salidas,
-            'disponible': totals['ingreso']-salidas, 'previsto_ingreso': previsto_ingreso,
+            'disponible': totals['ingreso']-salidas, 'disponible_presupuestado': previsto_ingreso-previsto_salida,
+            'previsto_ingreso': previsto_ingreso,
             'diferencia_ingresos': previsto_ingreso-totals['ingreso'],
             'previsto_salida': previsto_salida, 'diferencia_salidas': previsto_salida-salidas,
             'deuda_total': deuda_total,

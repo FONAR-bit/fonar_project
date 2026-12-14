@@ -879,3 +879,20 @@ class PresupuestoTests(TestCase):
             self.assertEqual(c.tipo_calculo,c.tipo)
         self.assertEqual(TipoConcepto.objects.filter(usuario=self.uno).count(),4)
         self.assertEqual(resumen(self.uno,2027,1)['disponible'],before['disponible'])
+
+    def test_available_budget_uses_plans_in_cop_and_respects_period_and_owner(self):
+        PresupuestoMensual.objects.create(concepto=self.ingreso, anio=2027, mes=1,
+            monto=4000, moneda='USD', tasa_cambio=3725)
+        PresupuestoMensual.objects.create(concepto=self.gasto, anio=2027, mes=1, monto=13000000)
+        PresupuestoMensual.objects.create(concepto=self.ahorro, anio=2027, mes=1, monto=609000)
+        PresupuestoMensual.objects.create(concepto=self.gasto, anio=2027, mes=2, monto=20000000)
+        PresupuestoMensual.objects.create(concepto=self.ajeno, anio=2027, mes=1, monto=999999)
+        url = reverse('presupuesto:inicio')
+        response = self.client.get(url, {'anio':2027, 'mes':1})
+        self.assertEqual(response.context['disponible_presupuestado'], Decimal('1291000'))
+        self.assertEqual(response.context['disponible'], 0)
+        self.assertContains(response, 'Disponible según presupuesto:')
+        self.assertEqual(resumen(self.uno,2027,1,self.gasto.pk)['disponible_presupuestado'], -13000000)
+        self.assertEqual(resumen(self.uno,2027,2)['disponible_presupuestado'], -20000000)
+        self.assertEqual(resumen(self.uno,2027,3)['disponible_presupuestado'], 0)
+        self.assertEqual(resumen(self.uno,2027,0)['disponible_presupuestado'], -18709000)
